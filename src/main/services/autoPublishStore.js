@@ -95,6 +95,7 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
 
   return {
     filePath,
+    now,
 
     list() {
       const data = read();
@@ -124,8 +125,19 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
       const idx = data.tasks.findIndex((t) => t.id === v.id);
       if (isNew && idx >= 0) throw new Error("任务 ID 冲突");
       if (!isNew && idx < 0) throw new Error("任务不存在");
-      if (idx >= 0) data.tasks.splice(idx, 1, v);
-      else data.tasks.push(v);
+      if (idx >= 0) {
+        const existing = data.tasks[idx];
+        if (input.runCount === undefined || input.runCount === null) {
+          v.runCount = Number(existing.runCount) || 0;
+        }
+        if (input.createdAt === undefined || input.createdAt === null) {
+          v.createdAt = existing.createdAt || v.createdAt;
+        }
+        if (input.lastRunAt === undefined || input.lastRunAt === null) {
+          if (existing.lastRunAt != null) v.lastRunAt = existing.lastRunAt;
+        }
+        data.tasks.splice(idx, 1, v);
+      } else data.tasks.push(v);
       write(data);
       return toPublicTask(v);
     },
@@ -145,6 +157,42 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
       if (idx < 0) throw new Error("任务不存在");
       const task = { ...data.tasks[idx], enabled: enabled === true, updatedAt: now() };
       task.nextRunAt = task.enabled ? computeNextRunAt(task) : null;
+      data.tasks.splice(idx, 1, task);
+      write(data);
+      return toPublicTask(task);
+    },
+
+    /**
+     * 调度 tick 专用：抢锁并把 daily 的 nextRunAt 先推到下一档，避免 30s 周期重复跑同一档。
+     * once 仍保留 nextRunAt，由 afterSuccessfulRun / afterFailedRun 收尾。
+     */
+    tryBeginScheduledRun(taskId, nowMs = now(), leaseMs = 15 * 60 * 1000) {
+      const data = read();
+      const idx = data.tasks.findIndex((t) => t.id === String(taskId));
+      if (idx < 0) return { ok: false, reason: "任务不存在" };
+      const task = data.tasks[idx];
+      if (!task.enabled || task.nextRunAt == null || Number(task.nextRunAt) > nowMs) {
+        return { ok: false, reason: "不在执行窗" };
+      }
+      const until = Number(task.runLockUntil) || 0;
+      if (until > nowMs) return { ok: false, reason: "任务正在执行中" };
+      const updated = { ...task, runLockUntil: nowMs + leaseMs, updatedAt: nowMs };
+      const schedType = (task.schedule && task.schedule.type) || "daily";
+      if (schedType === "daily") {
+        updated.nextRunAt = computeNextRunAt(task, nowMs);
+      }
+      data.tasks.splice(idx, 1, updated);
+      write(data);
+      return { ok: true, task: updated };
+    },
+
+    /** 宽限外错过：推进 nextRunAt，不写执行历史（由调度器按需 recordRun） */
+    skipMissedSlot(taskId, nowMs = now()) {
+      const data = read();
+      const idx = data.tasks.findIndex((t) => t.id === String(taskId));
+      if (idx < 0) return null;
+      let task = advanceAfterMissedRun(data.tasks[idx], nowMs);
+      task = { ...task, updatedAt: nowMs };
       data.tasks.splice(idx, 1, task);
       write(data);
       return toPublicTask(task);
