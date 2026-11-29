@@ -97,6 +97,7 @@
     "test:ai-key-store": "node scripts/test-ai-key-store.js",
     "test:ai-content-ipc": "node scripts/test-ai-content-ipc.js",
     "test:auto-publish-task": "node scripts/test-auto-publish-task.js",
+    "test:auto-publish-scheduler": "node scripts/test-auto-publish-scheduler.js",
     "test:xai-client": "node scripts/test-xai-client.js",
     "test:auto-publish-ipc": "node scripts/test-auto-publish-ipc.js",
     "test:auto-publish-engine": "node scripts/test-auto-publish-engine.js",

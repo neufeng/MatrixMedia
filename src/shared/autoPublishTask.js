@@ -8,6 +8,30 @@
 export const AUTO_PUBLISH_TZ = "Asia/Shanghai";
 export const AUTO_PUBLISH_TZ_OFFSET = "+08:00";
 
+/**
+ * 定时档「仍算当期」的宽限：nextRunAt 之后这么久内 tick 仍会执行该档（应用前台、仅慢几秒/几分钟）。
+ * 超出宽限视为睡死/挂起后醒来，推进到下一档且不补发（与 recoverAfterBoot 一致）。
+ */
+export const AUTO_PUBLISH_SLOT_GRACE_MS = 10 * 60 * 1000;
+
+/** @returns {number|null} 已逾期毫秒数；未到期返回 null */
+export function slotOverdueMs(task, nowMs = Date.now()) {
+  if (!task || task.nextRunAt == null) return null;
+  const at = Number(task.nextRunAt);
+  if (!Number.isFinite(at) || at > nowMs) return null;
+  return nowMs - at;
+}
+
+export function isSlotBeyondGrace(
+  task,
+  nowMs = Date.now(),
+  graceMs = AUTO_PUBLISH_SLOT_GRACE_MS
+) {
+  const overdue = slotOverdueMs(task, nowMs);
+  if (overdue == null) return false;
+  return overdue > graceMs;
+}
+
 export const SCHEDULE_TYPES = ["once", "daily"];
 export const AUTO_PUBLISH_TEXT_TYPES = ["weitoutiao"];
 export const AUTO_PUBLISH_PLATFORMS = ["头条"];

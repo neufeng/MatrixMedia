@@ -2,9 +2,9 @@
 
 import { ipcMain, BrowserWindow } from "electron";
 import {
-  advanceAfterMissedRun,
   shouldAutoPublishDryRun,
   isStrictTrue,
+  isSlotBeyondGrace,
 } from "../../shared/autoPublishTask.js";
 import { runAutoPublishTask, ensureAssetsDir } from "./autoPublishEngine.js";
 
@@ -39,8 +39,16 @@ function notifyRenderer() {
   }
 }
 
-async function executeOne(task) {
-  const lock = deps.store.tryAcquireRunLock(task.id);
+function schedulerNowMs() {
+  if (deps && deps.store && typeof deps.store.now === "function") return deps.store.now();
+  return Date.now();
+}
+
+async function executeOne(task, { scheduled = false } = {}) {
+  const nowMs = schedulerNowMs();
+  const lock = scheduled
+    ? deps.store.tryBeginScheduledRun(task.id, nowMs)
+    : deps.store.tryAcquireRunLock(task.id);
   if (!lock.ok) return;
 
   const execTask = lock.task;
@@ -162,15 +170,26 @@ async function tick() {
   if (!deps || running) return;
   running = true;
   try {
-    const nowMs = Date.now();
+    const nowMs = schedulerNowMs();
     const due = deps.store.dueTasks(nowMs);
     for (const task of due) {
-      const advanced = advanceAfterMissedRun(task, nowMs);
-      if (advanced.nextRunAt > nowMs) {
+      if (isSlotBeyondGrace(task, nowMs)) {
+        deps.store.skipMissedSlot(task.id, nowMs);
+        deps.store.recordRun({
+          taskId: task.id,
+          taskName: task.name,
+          startedAt: nowMs,
+          finishedAt: nowMs,
+          status: "skipped",
+          stage: "调度",
+          message: "错过执行宽限窗口，已推进到下一档（不补发）",
+          skippedMissed: true,
+        });
+        // eslint-disable-next-line no-continue
         continue;
       }
       // eslint-disable-next-line no-await-in-loop
-      await executeOne(task);
+      await executeOne(task, { scheduled: true });
     }
   } finally {
     running = false;
@@ -195,6 +214,21 @@ export function stopAutoPublishScheduler() {
   }
   started = false;
   deps = null;
+}
+
+/** 单测注入 deps 后跑一轮 tick（不启动 interval） */
+export async function runSchedulerTickForTest(injected) {
+  const prev = deps;
+  const prevStarted = started;
+  deps = injected;
+  started = true;
+  try {
+    await tick();
+  } finally {
+    deps = prev;
+    started = prevStarted;
+    running = false;
+  }
 }
 
 export async function runAutoPublishTaskNow(store, xaiStore, app, taskId, engineDeps = {}) {
