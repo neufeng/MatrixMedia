@@ -53,6 +53,19 @@ export const constantRouterMap = [
     ],
   },
   {
+    path: "/overseas",
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: "",
+        name: "海外选片",
+        component: () => import("@/views/overseas/index"),
+        meta: { noSlide: true, title: "海外选片" },
+      },
+    ],
+  },
+  {
     path: "/auto-publish",
     component: Layout,
     redirect: "/auto-publish",

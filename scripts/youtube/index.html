@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>YouTube 选片 · MatrixMedia</title>
+  <style>
+    body {
+      margin: 36px auto;
+      padding: 0 4%;
+      max-width: 1240px;
+      background: #f4f6fa;
+      color: #16273b;
+      font: 15px/1.6 system-ui;
+    }
+    header,
+    section,
+    article {
+      background: white;
+      padding: 18px;
+      border-radius: 14px;
+      border: 1px solid #dce3eb;
+    }
+    header,
+    article,
+    main,
+    div {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    main {
+      align-items: start;
+    }
+    aside {
+      flex: 1;
+      min-width: 270px;
+    }
+    section {
+      flex: 2;
+      min-width: 280px;
+    }
+    input,
+    textarea,
+    button {
+      font: inherit;
+      padding: 7px 10px;
+      border: 1px solid #ced8df;
+      border-radius: 8px;
+      background: white;
+    }
+    button {
+      cursor: pointer;
+      color: #006556;
+    }
+    button.primary {
+      background: #006556;
+      color: white;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    a {
+      color: inherit;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    article {
+      margin-bottom: 8px;
+      padding: 12px;
+    }
+    section article {
+      border: 0;
+      border-bottom: 1px solid #eee;
+    }
+    span {
+      flex: 1;
+      min-width: 135px;
+      overflow-wrap: anywhere;
+    }
+    small {
+      display: block;
+      color: #617488;
+    }
+    img {
+      width: 134px;
+      border-radius: 7px;
+    }
+    p {
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <h1>YouTube 选片 <small id="stats"></small></h1>
+  <header>
+    <textarea
+      id="topics"
+      rows="3"
+      cols="30"
+      placeholder="每行一个搜索词"
+    ></textarea>
+    <label
+      >每日下载上限 <input id="cap" type="number" min="0" style="width: 65px"
+    /></label>
+    <label><input id="only" type="checkbox" />仅关注的博主</label>
+    <button id="save">保存</button
+    ><button class="primary" id="scan">保存并采集</button
+    ><button id="daily">执行今日任务</button>
+  </header>
+  <small
+    >服务运行时每日 9
+    点后采集，仅自动下载已单独授权的关注频道，与手动下载共享每日上限。</small
+  >
+  <p id="msg"></p>
+  <main>
+    <aside>
+      <h2>推荐博主</h2>
+      <small>综合单条播放量和命中数排序 · 仅本地关注</small>
+      <div id="authors" style="display: block; margin-top: 10px"></div>
+    </aside>
+    <section>
+      <div>
+        <h2 id="heading">候选视频</h2>
+        <button id="all">查看全部</button>
+      </div>
+      <div id="list" style="display: block"></div>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    let state,
+      selected = ''
+    const escapeText = (t) =>
+      String(t)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+    const views = (n) => n.toLocaleString('zh-CN')
+    function render() {
+      const s = state
+      $('stats').textContent =
+        s.videos.length +
+        ' 条候选 · 已关注 ' +
+        s.following.length +
+        ' 位 · 今日下载 ' +
+        s.used +
+        ' / ' +
+        s.limit
+      $('authors').replaceChildren()
+      for (const c of s.creators) {
+        const row = document.createElement('article')
+        row.innerHTML =
+          '<span><a target="_blank" rel="noreferrer" href="https://www.youtube.com/channel/' +
+          c.id +
+          '">' +
+          escapeText(c.name) +
+          '</a><small>' +
+          c.count +
+          ' 条 · ' +
+          views(c.views) +
+          ' 播放</small></span><button>看作品</button><button>' +
+          (s.following.includes(c.id) ? '取消关注' : '关注') +
+          '</button>'
+        row.querySelector('button').onclick = () => {
+          selected = c.id
+          render()
+        }
+        row.lastChild.onclick = () => call('follow', c.id)
+        if (s.following.includes(c.id)) {
+          const btn = document.createElement('button')
+          const active = s.approved.includes(c.id)
+          btn.textContent = active ? '关闭自动下载' : '启用自动下载'
+          btn.onclick = () => {
+            if (active || confirm('确认该频道作品允许下载且已获得所需授权？'))
+              call('approve', c.id)
+          }
+          row.append(btn)
+        }
+        $('authors').append(row)
+      }
+      $('list').replaceChildren()
+      $('heading').textContent =
+        s.creators.find((c) => c.id === selected)?.name || '候选视频'
+      for (const v of s.videos) {
+        if (selected && selected !== v.channel) continue
+        const row = document.createElement('article')
+        row.innerHTML =
+          '<img loading="lazy" referrerpolicy="no-referrer" src="https://i.ytimg.com/vi/' +
+          v.id +
+          '/mqdefault.jpg"><span><a rel="noreferrer" target="_blank" href="https://www.youtube.com/watch?v=' +
+          v.id +
+          '">' +
+          escapeText(v.title) +
+          '</a><small>' +
+          escapeText(v.name) +
+          ' · ' +
+          (v.duration ? v.duration + ' 秒' : '时长未知') +
+          ' · ' +
+          views(v.views) +
+          ' 播放</small></span><button>' +
+          (s.downloads[v.id] ? '已下载' : '下载') +
+          '</button>'
+        row.lastChild.disabled = !!s.downloads[v.id] || s.used >= s.limit
+        row.lastChild.onclick = () => {
+          if (confirm('请确认平台允许下载且你拥有所需授权。继续下载？'))
+            call('download', v.id)
+        }
+        $('list').append(row)
+      }
+    }
+    async function call(action, id) {
+      $('msg').textContent = '处理中…'
+      try {
+        const r = await fetch('/api', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action,
+            id,
+            limit: $('cap').valueAsNumber,
+            topics: $('topics').value,
+            only: $('only').checked,
+          }),
+        })
+        if (!r.ok) throw Error(await r.text())
+        state = await r.json()
+        if (action === 'state') {
+          $('cap').value = state.limit
+          $('topics').value = state.topics.join('\n')
+          $('only').checked = state.only
+        }
+        if (action !== 'download') selected = ''
+        $('msg').textContent =
+          state.message ||
+          state.report ||
+          '点击博主或视频标题可打开 YouTube 原页。'
+        render()
+      } catch (e) {
+        $('msg').textContent = e.message
+        alert(e.message)
+      }
+    }
+    $('all').onclick = () => {
+      selected = ''
+      render()
+    }
+    $('daily').onclick = () => call('daily')
+    $('save').onclick = () => call('save')
+    $('scan').onclick = () => call('scan')
+    call('state')
+  </script>
+</html>

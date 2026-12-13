@@ -66,6 +66,32 @@ export default {
       return "";
     });
 
+    const radar = require("./youtubeRadar").createAppRadar(electronApp);
+    const subscriptions = require("./youtubeSubscriptions").createSubscriptions({dialog, shell});
+    ipcMain.handle("overseas:youtube", async (event, data) => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+          !isInternalAppUrl(event.senderFrame.url, {
+            appRoot: electronApp.getAppPath(),
+            devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+          })) throw new Error("仅允许应用主页面选片");
+      const remote = ["connect", "disconnect", "subscribe"].includes(data.action);
+      const notify = (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send("overseas:progress", { id: data.id, ...progress });
+        }
+      };
+      const result = await radar.execute(remote ? { action: "state" } : data, notify);
+      if (data.action === "connect") await subscriptions.connect();
+      if (data.action === "disconnect") subscriptions.disconnect();
+      if (data.action === "subscribe") {
+        const creator = result.creators.find((item) => item.id === data.id);
+        if (!creator) throw new Error("未找到该博主");
+        result.message = await subscriptions.subscribe(creator.id, creator.name);
+      }
+      return { ...result, youtubeAccount: subscriptions.account() };
+    });
+    radar.schedule();
+
     registerTelemetryPreferenceIpc(ipcMain);
 
     // AI 生成标题 / 正文 / 标签：Key 加密存在 userData，请求只在主进程发出

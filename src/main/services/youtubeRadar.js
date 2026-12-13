@@ -1,0 +1,436 @@
+const { progressArgs, watchProgress } = require('./youtubeProgress')
+const fs = require('fs')
+const path = require('path')
+const { promisify } = require('util')
+const exec = promisify(require('child_process').execFile)
+function createRadar(root, binary, fetcher) {
+  const file = path.join(root, 'state.json')
+
+  binary = binary || 'yt-dlp'
+  const day = () => new Date().toLocaleDateString('sv-SE')
+  const initial = () => ({
+    limit: 5,
+    approved: [],
+    topics: [
+      'funny animal moments shorts',
+      'amazing inventions shorts',
+      'unexpected ending shorts',
+    ],
+    only: false,
+    following: [],
+    videos: {},
+    downloads: {},
+  })
+  const channelId = /^UC[\w-]{22}$/
+  const videoId = /^[\w-]{11}$/
+  const save = (s) => {
+    fs.writeFileSync(file + '.tmp', JSON.stringify(s, null, 2))
+    fs.renameSync(file + '.tmp', file)
+  }
+  async function run(args, notify) {
+    const job = exec(
+      binary,
+      [
+        '--ignore-config',
+        ...(notify ? progressArgs : ['--no-progress']),
+        '--socket-timeout',
+        '15',
+        '--retries',
+        '1',
+        ...args,
+      ],
+      { timeout: args.includes('-o') ? 600000 : 120000, maxBuffer: 8388608 }
+    )
+    if (notify) watchProgress(job.child, notify)
+    const { stdout } = await job
+    return stdout.trim()
+  }
+  function rank(s) {
+    const videos = Object.values(s.videos)
+      .filter((v) => !s.only || s.following.includes(v.channel))
+      .sort((a, b) => b.views - a.views)
+    const groups = new Map()
+    for (const v of videos) {
+      if (!groups.has(v.channel))
+        groups.set(v.channel, {
+          id: v.channel,
+          name: v.name,
+          count: 0,
+          views: 0,
+          score: 0,
+        })
+      const g = groups.get(v.channel)
+      g.count++
+      g.score += Math.log10(1 + v.views)
+      g.views += v.views
+    }
+    const creators = [...groups.values()].sort(
+      (a, b) => b.score / Math.sqrt(b.count) - a.score / Math.sqrt(a.count)
+    )
+    return { creators, videos }
+  }
+  async function scan(s, fetch = fetcher || run) {
+    const sources = s.following.map((id) => ({
+      id,
+      url: 'https://www.youtube.com/channel/' + id + '/shorts',
+    }))
+    if (!s.only)
+      for (const topic of s.topics)
+        sources.push({
+          url:
+            'https://www.youtube.com/results?search_query=' +
+            encodeURIComponent(topic) +
+            '&sp=EgQQARgB',
+        })
+    if (!sources.length) throw Error('请先关注博主或填写关键词')
+    const errors = []
+    let hits = 0
+    for (const { id, url } of sources) {
+      try {
+        const data = await fetch([
+          '--flat-playlist',
+          '--playlist-end',
+          '30',
+          '-j',
+          url,
+        ])
+        for (const line of data.split('\n').filter(Boolean)) {
+          const x = JSON.parse(line)
+          const channel = id || x.channel_id
+          if (
+            !videoId.test(x.id) ||
+            !channelId.test(channel) ||
+            (!(id && x.duration == null) &&
+              !(x.duration >= 5 && x.duration <= 180))
+          )
+            continue
+          const name =
+            x.channel ||
+            x.uploader ||
+            Object.values(s.videos).find((v) => v.channel === channel)?.name ||
+            channel
+          s.videos[x.id] = {
+            id: x.id,
+            title: x.title,
+            channel,
+            name,
+            views: x.view_count || 0,
+            duration: x.duration ?? s.videos[x.id]?.duration ?? null,
+            seen: day(),
+          }
+          hits++
+        }
+      } catch (e) {
+        if (e.code === 'ENOENT' || e.code === 'EACCES') {
+          errors.push(
+            '无法启动 yt-dlp，请检查安装位置和执行权限。可执行文件路径为 ' +
+              binary
+          )
+          break
+        }
+        errors.push(e.message.slice(-300))
+      }
+    }
+    s.scanWarning = errors.length
+      ? [...new Set(errors)].slice(0, 3).join('\n')
+      : !hits
+      ? '没有符合时长和频道条件的视频，请更换关键词或检查关注列表。'
+      : ''
+    return (
+      '本轮命中 ' +
+      hits +
+      ' 条（含重复），失败来源 ' +
+      errors.length +
+      ' 个。' +
+      errors.join('\n')
+    )
+  }
+  const used = (s) =>
+    Object.values(s.downloads).filter((d) => d === day()).length
+  function tool(dir, name) {
+    const file = process.platform === 'win32' ? name + '.exe' : name
+    return [
+      path.join(dir, 'bin'),
+      ...(process.platform === 'darwin'
+        ? ['/opt/homebrew/bin', '/usr/local/bin']
+        : []),
+      ...(process.env.PATH || '').split(path.delimiter),
+    ]
+      .filter(path.isAbsolute)
+      .map((folder) => path.join(folder, file))
+      .find((candidate) => {
+        try {
+          fs.accessSync(candidate, fs.constants.X_OK)
+          return fs.statSync(candidate).isFile()
+        } catch {
+          return false
+        }
+      })
+  }
+  async function download(s, id, fetch = fetcher || run, dir = root, notify) {
+    if (!videoId.test(id) || !s.videos[id]) throw Error('未知视频')
+    if (s.downloads[id]) throw Error('已下载')
+    if (used(s) >= s.limit) throw Error('今日下载已达上限')
+    fs.mkdirSync(path.join(dir, 'videos'), { recursive: true })
+    const output = path.join(dir, 'videos', id + '.mp4')
+    const deno = tool(dir, 'deno')
+    const ffmpeg = tool(dir, 'ffmpeg')
+    try {
+      await fetch(
+        [
+          '--no-playlist',
+          '--no-overwrites',
+          ...(deno ? ['--js-runtimes', 'deno:' + deno] : []),
+          ...(ffmpeg
+            ? ['--ffmpeg-location', ffmpeg, '--merge-output-format', 'mp4']
+            : []),
+          '-f',
+          ffmpeg
+            ? 'bv[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[ext=mp4]/bv[ext=mp4]+ba[ext=m4a]'
+            : 'b[ext=mp4]',
+          '-o',
+          output,
+          'https://www.youtube.com/watch?v=' + id,
+        ],
+        notify
+      )
+    } catch (e) {
+      const why = e.stderr || e.message
+      if (/sign in|not a bot|login required/i.test(why))
+        throw Error(
+          'YouTube 要求登录验证。请打开原片在浏览器中核验账号；浏览器登录不会自动授权下载。可使用创作者提供的原文件。'
+        )
+      if (/requested format is not available/i.test(why))
+        throw Error(
+          ffmpeg
+            ? '此视频没有可用的 MP4 音视频组合，请查看原片。'
+            : '此视频需要合并音视频，请先安装 FFmpeg。'
+        )
+      if (e.killed) throw Error('下载超时，请检查网络后重试。')
+      if (e.code === 'ENOENT') throw Error('未找到 yt-dlp，请检查安装路径。')
+      throw Error(
+        '下载失败：' +
+          String(why)
+            .trim()
+            .split('\n')
+            .pop()
+            .replace(/https?:\/\/\S+/g, '[链接]')
+            .slice(0, 220)
+      )
+    }
+    if (!fs.statSync(output).size) throw Error('文件为空')
+    s.downloads[id] = day()
+    return output
+  }
+  function settings(s, { limit, topics, only }) {
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 0 ||
+      typeof topics !== 'string' ||
+      typeof only !== 'boolean'
+    )
+      throw Error('配置无效')
+    Object.assign(s, {
+      limit,
+      only,
+      topics: [
+        ...new Set(
+          topics
+            .split('\n')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        ),
+      ],
+    })
+  }
+
+  async function daily(s, persist = save, fetch = fetcher || run, dir = root) {
+    const report = [await scan(s, fetch)]
+    persist(s)
+    const candidates = rank(s).videos.filter(
+      (v) =>
+        s.approved.includes(v.channel) &&
+        s.following.includes(v.channel) &&
+        !s.downloads[v.id] &&
+        v.seen === day()
+    )
+    for (const v of candidates) {
+      if (used(s) >= s.limit) break
+      try {
+        report.push(await download(s, v.id, fetch, dir))
+      } catch (e) {
+        report.push(e.message.slice(-300))
+        continue
+      }
+      persist(s)
+    }
+    s.lastRun = day()
+    s.report = report.join('\n')
+    persist(s)
+    return s.report
+  }
+
+  function read() {
+    const s = fs.existsSync(file)
+      ? JSON.parse(fs.readFileSync(file))
+      : initial()
+    s.approved ??= []
+    return s
+  }
+  function videoPath(id) {
+    if (typeof id !== 'string' || !videoId.test(id)) throw Error('视频编号无效')
+    return path.join(root, 'videos', id + '.mp4')
+  }
+  function exists(id) {
+    const f = videoPath(id)
+    return (
+      fs.existsSync(f) && fs.lstatSync(f).isFile() && fs.statSync(f).size > 0
+    )
+  }
+  function view(s, message = '', filePath = '') {
+    const { creators, videos } = rank(s)
+    return {
+      ...s,
+      creators,
+      videos: videos.map((v) => ({
+        ...v,
+        available: !!s.downloads[v.id] && exists(v.id),
+      })),
+      used: used(s),
+      message,
+      filePath,
+    }
+  }
+  async function execute(data, notify) {
+    const { action, id } = data
+    if (action === 'state') return view(read())
+    fs.mkdirSync(root, { recursive: true })
+    const lock = path.join(root, 'task.lock')
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' })
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e
+      const pid = Number(fs.readFileSync(lock, 'utf8'))
+      try {
+        process.kill(pid, 0)
+      } catch (err) {
+        if (err.code === 'ESRCH') {
+          fs.unlinkSync(lock)
+          return execute(data)
+        }
+      }
+      throw Error('选片任务执行中，请稍后重试')
+    }
+    try {
+      const s = read()
+      if (action === 'tick') {
+        if (
+          s.lastRun === day() ||
+          new Date().getHours() < 9 ||
+          (!s.following.length && (s.only || !s.topics.length))
+        )
+          return
+        return await daily(s)
+      }
+      if (['prepare', 'download'].includes(action)) {
+        const f = videoPath(id)
+        if (!s.videos[id]) throw Error('未知视频')
+        if (!s.downloads[id] || !exists(id)) {
+          if (s.downloads[id]) {
+            if (s.downloads[id] === day())
+              throw Error('今日已下载但文件已移除，请明日重试')
+            delete s.downloads[id]
+          }
+          if (notify) notify({ stage: 'resolve' })
+          await download(s, id, fetcher || run, root, notify)
+          save(s)
+        }
+        if (notify) notify({ stage: 'verify' })
+        if (!exists(id)) throw Error('视频文件不可用')
+        return view(s, action === 'download' ? '已下载' : '', f)
+      }
+
+      let message = ''
+      if (action === 'daily') message = await daily(s)
+      else if (action === 'approve') {
+        if (!s.following.includes(id)) throw Error('请先关注')
+        s.approved = s.approved.includes(id)
+          ? s.approved.filter((x) => x !== id)
+          : [...s.approved, id]
+      } else if (action === 'follow') {
+        if (
+          !channelId.test(id) ||
+          !Object.values(s.videos).some((v) => v.channel === id)
+        )
+          throw Error('频道无效')
+        s.following = s.following.includes(id)
+          ? s.following.filter((x) => x !== id)
+          : [...s.following, id]
+        if (!s.following.includes(id))
+          s.approved = s.approved.filter((x) => x !== id)
+      } else if (action === 'scan' || action === 'save') {
+        settings(s, data)
+        save(s)
+        message = action === 'scan' ? await scan(s) : '已保存'
+      } else if (action !== 'state') throw Error('未知操作')
+      if (action !== 'state') save(s)
+
+      return view(s, message)
+    } finally {
+      fs.unlinkSync(lock)
+    }
+  }
+  function schedule() {
+    const timer = setInterval(
+      () =>
+        execute({ action: 'tick' }).catch((e) =>
+          console.warn('[海外选片]', e.message)
+        ),
+      60000
+    )
+    timer.unref()
+    return timer
+  }
+  return {
+    initial,
+    rank,
+    scan,
+    download,
+    settings,
+    used,
+    daily,
+    execute,
+    schedule,
+  }
+}
+function createAppRadar(electronApp) {
+  // dev-runner 直接启动 dist/electron/main.js，electron . 则从项目根启动。
+  const base = electronApp.getAppPath()
+  const project =
+    path.basename(base) === 'electron' &&
+    path.basename(path.dirname(base)) === 'dist'
+      ? path.resolve(base, '../..')
+      : base
+  const radarRoot = electronApp.isPackaged
+    ? path.join(electronApp.getPath('userData'), 'youtube')
+    : path.join(project, '.mm-youtube')
+  const tools = [
+    path.join(
+      radarRoot,
+      'bin',
+      process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'
+    ),
+    ...(process.platform === 'darwin'
+      ? [
+          path.join(radarRoot, 'bin', 'yt-dlp_macos'),
+          '/opt/homebrew/bin/yt-dlp',
+          '/usr/local/bin/yt-dlp',
+        ]
+      : []),
+  ]
+  return createRadar(
+    radarRoot,
+    process.env.YT_DLP || tools.find((p) => fs.existsSync(p))
+  )
+}
+module.exports = { createRadar, createAppRadar }

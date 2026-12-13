@@ -1074,6 +1074,11 @@ export default {
       }
       this.open(path);
     },
+    openForward(filePath, title) {
+      this.open(filePath);
+      this.form.title = this.form.bt1 = String(title || "").trim() || fileStem(filePath);
+      this.onMetaNext();
+    },
     openRepublish(payload = {}) {
       const filePath = payload.filePath || "";
       if (!filePath) {
