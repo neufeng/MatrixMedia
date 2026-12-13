@@ -94,6 +94,7 @@ matrixmedia.exe cli publish -p dy --phone 13800138000 -f C:\video.mp4 -t "标题
 | `--phone` / `--partition`  | 会话分区，与账号树一致（`--phone` 支持完整 phone，如 `分组-账号名`）       |
 | `-t` / `--title`           | **视频标题**（必填）→ `data.title`                                         |
 | `--description` / `--desc` | **视频简介** → `data.description`                                          |
+| `--creative-statement` / `--cs` | 单文件创作声明。视频号使用 `--cs repost` 时选择「内容为转载」，存草稿和正式发布都跳过原创声明。 |
 | `--short-title`            | **视频号短标题** → `data.shortTitle`，仅视频号消费                         |
 | `--name` / `--book-name`   | **名称**（任务记录名）→ `bookName`；省略时默认与视频文件名（无扩展名）一致 |
 | `--bt2`                    | 旧兼容字段：视频号作为短标题，其他平台作为简介                             |

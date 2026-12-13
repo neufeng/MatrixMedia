@@ -5,6 +5,8 @@ import maybeClosePublishWindow from "./closeWindow.js";
 import { head, matchesHead, replaceAllText } from "./textReadback.js";
 import { resolveVideoLinkOption } from "../../../shared/videoLink.js";
 import {
+  CREATIVE_STATEMENT_VALUES,
+  normalizeCreativeStatement,
   isCreativeStatementNone,
   resolveSphCreativeStatementLabel,
 } from "../../../shared/creativeStatement.js";
@@ -17,10 +19,14 @@ import {
 import { buildPlatformVideoText } from "../../../shared/videoMetadata.js";
 import {
   readPageUrl,
-  readPageText,
   replyPublishFailure,
   replyPublishOutcome,
 } from "./publishOutcome.js";
+
+function isRepost(data) {
+  return normalizeCreativeStatement(data.data && data.data.creativeStatement) ===
+    CREATIVE_STATEMENT_VALUES.REPOST;
+}
 
 /**
  * 在 wujie 影子树里实时查询并点击。
@@ -43,14 +49,15 @@ import {
 async function clickSphShadow(
   page,
   selector,
-  { timeout = 10000, interval = 400, label = "", focus = false } = {}
+  { timeout = 10000, interval = 400, label = "", focus = false, repost = false } = {}
 ) {
   const deadline = Date.now() + Math.max(timeout, 0);
+  let clearingOriginal = false;
   do {
     let clicked = false;
     try {
       clicked = await page.evaluate(
-        ({ sel, needFocus }) => {
+        ({ sel, needFocus, repost, clearingOriginal }) => {
           const app = document.querySelector("wujie-app.wujie_iframe");
           if (!app || !app.shadowRoot) return false;
           const el = app.shadowRoot.querySelector(sel);
@@ -63,15 +70,34 @@ async function clickSphShadow(
           ) {
             return false;
           }
+          // 提交前在同一次页面求值中核对，避免上传完成后重绘又勾上原创。
+          if (repost) {
+            const box = app.shadowRoot.querySelector(".declare-original-checkbox");
+            if (box) {
+              const input = box.querySelector('input[type="checkbox"]');
+              if (!input || input.indeterminate) return "unknown";
+              if (input.checked) {
+                if (input.disabled || clearingOriginal) return "unknown";
+                input.click();
+                return "unchecked";
+              }
+            }
+          }
           el.scrollIntoView({ block: "center", inline: "center" });
           el.click();
           if (needFocus && typeof el.focus === "function") el.focus();
           return true;
         },
-        { sel: selector, needFocus: focus }
+        { sel: selector, needFocus: focus, repost, clearingOriginal }
       );
     } catch (_) {
       // 页面跳转/执行上下文销毁时按未命中处理，下一轮再试
+      clicked = false;
+    }
+    if (clicked === "unknown") throw new Error("转载视频无法确认已取消声明原创，已停止提交");
+    if (clicked === "unchecked") {
+      clearingOriginal = true;
+      console.log("[sph] 转载视频已尝试取消声明原创，等待复核");
       clicked = false;
     }
     if (clicked) return true;
@@ -358,14 +384,15 @@ async function applySphCreativeStatement(page, value) {
   await page.waitForTimeout(400);
 }
 
-async function clickSphDraftButton(page) {
+export async function clickSphDraftButton(page, data) {
   // 用实时查询点击：此前的 ElementHandle.click 在影子树重渲染瞬间会拿到
   // 已分离节点，报 not clickable 直接中断发布（e2e 实测）
   await clickSphShadow(page, ".form-btns>div:first-child button", {
     timeout: WAIT_SELECTOR_APPEAR_MS,
     label: "视频号保存草稿按钮",
+    repost: isRepost(data),
   });
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(500);
 }
 
 /**
@@ -381,9 +408,20 @@ async function readVisibleSphDialogTexts(page) {
       const app = document.querySelector("wujie-app.wujie_iframe");
       const root = app && app.shadowRoot;
       if (!root) return [];
-      const nodes = root.querySelectorAll(
-        '[class*="toast"], [class*="Toast"], [class*="dialog"], [class*="Dialog"], [class*="tips"]'
-      );
+      const selector = '[class*="toast" i], [class*="dialog" i], [class*="tips"], [class*="message" i], [role="alert"], [role="status"]';
+      const nodes = [];
+      // 保存提示有时不带 toast 类名；只接受独立可见文案，排除编辑器中的同名文字。
+      const visit = (scope) => {
+        for (const node of scope.querySelectorAll("*")) {
+          if (node.shadowRoot) visit(node.shadowRoot);
+          if (node.matches(selector) || (
+            !node.isContentEditable &&
+            node.childElementCount === 0 &&
+            /^(已保存|保存成功|草稿已保存)$/.test((node.textContent || "").trim())
+          )) nodes.push(node);
+        }
+      };
+      visit(document.body);
       const out = [];
       for (const d of nodes) {
         let visible = false;
@@ -408,9 +446,9 @@ async function readVisibleSphDialogTexts(page) {
         ) {
           continue;
         }
-        const t = String(d.textContent || "").replace(/\s+/g, " ").trim();
-        if (t) out.push(t.slice(0, 120));
-        if (out.length >= 5) break;
+        if (d.isContentEditable) continue;
+        const t = String(d.innerText || "").replace(/\s+/g, " ").trim();
+        if (t && !out.includes(t)) out.push(t.slice(0, 120));
       }
       return out;
     });
@@ -419,10 +457,11 @@ async function readVisibleSphDialogTexts(page) {
   }
 }
 
-async function clickSphPublishButton(page) {
+export async function clickSphPublishButton(page, data) {
   await clickSphShadow(page, ".form-btns>div:last-child button", {
     timeout: WAIT_SELECTOR_APPEAR_MS,
     label: "视频号发布按钮",
+    repost: isRepost(data),
   });
   await page.waitForTimeout(1000);
 }
@@ -450,7 +489,7 @@ async function fallbackLinkFailureToDraft(page, data, window, event, error) {
   try {
     // 链接在表单前半段填写；失败时仍需等待视频处理完成后才能可靠保存草稿。
     await waitSphUploadProcessing(page);
-    await clickSphDraftButton(page);
+    await clickSphDraftButton(page, data);
     event.reply("puppeteerFile-done", {
       ...data,
       status: true,
@@ -625,7 +664,11 @@ export default async function (page, data, window, event, onFinish) {
       );
     }
 
-    await tryDeclareOriginal(page);
+    if (isRepost(data)) {
+      console.log("[sph] 内容为转载，跳过声明原创");
+    } else {
+      await tryDeclareOriginal(page);
+    }
     await waitSphUploadProcessing(page);
 
     // 自定义封面：仅当传入 coverPath；失败抛错中止本次发布
@@ -637,8 +680,8 @@ export default async function (page, data, window, event, onFinish) {
 
     // 所有表单项（包括商品）完成后，草稿和发布只能二选一执行。
     const urlBefore = readPageUrl(page);
-    if (isDraftMode) await clickSphDraftButton(page);
-    else await clickSphPublishButton(page);
+    if (isDraftMode) await clickSphDraftButton(page, data);
+    else await clickSphPublishButton(page, data);
     console.log(
       isDraftMode ? "✅ 视频号视频已保存草稿" : "✅ 视频号视频上传成功"
     );
@@ -656,23 +699,21 @@ export default async function (page, data, window, event, onFinish) {
       do {
         try {
           const visible = await readVisibleSphDialogTexts(page);
-          // 「将此次编辑保留?」为常驻隐藏模板（保存成功后仍会误捕），排除
-          const bad = visible.find((t) => !/将此次编辑保留/.test(t));
+          // 转载来源、删除确认等常驻模板可能与真正的保存提示同时存在。
+          // 明确的失败或校验提示优先，仅用独立的成功文案确认草稿。
+          const bad = visible.find((t) =>
+            /保存失败|保存草稿失败|请(?:先)?(?:填写|输入|选择|上传|勾选|设置|完善)|不能为空|必填|未通过|不允许|违规/.test(t)
+          );
           if (bad) {
             rejectText = bad;
             break;
           }
-        } catch (_) {
-          /* 页面跳转中，下一轮再试 */
-        }
-        try {
-          const text = await readPageText(page);
-          if (/已保存|保存成功|草稿已保存/.test(text)) {
+          if (visible.some((t) => /^(?:已保存|保存成功|草稿已保存)$/.test(t))) {
             toastVerified = true;
             break;
           }
         } catch (_) {
-          /* 下一轮再试 */
+          /* 页面跳转中，下一轮再试 */
         }
         if (Date.now() < deadline) {
           await page.waitForTimeout(500).catch(() => {});

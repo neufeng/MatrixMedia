@@ -686,6 +686,7 @@ import {
 } from "@/utils/accountLoginFlag";
 import {
   CREATIVE_STATEMENT_DEFAULT,
+  CREATIVE_STATEMENT_VALUES,
   CREATIVE_STATEMENT_OPTIONS,
   getCreativeStatementOptionsForPlatform,
   getCreativeStatementPlatformKey,
@@ -772,6 +773,7 @@ export default {
       attrsVisible: false,
       previewVisible: false,
       localFilePath: "",
+      forwarding: false,
       bqTags: [],
       bqComposing: false,
       platformStatements: {},
@@ -1031,7 +1033,8 @@ export default {
       return "";
     },
     // filePath 为空时直接弹窗、由拖入区选文件；有值则带入并重置表单
-    open(filePath) {
+    open(filePath, forwarding = false) {
+      this.forwarding = forwarding;
       this.localFilePath = filePath || "";
       const defaultTitle = fileStem(filePath);
       this.bqTags = [];
@@ -1075,7 +1078,7 @@ export default {
       this.open(path);
     },
     openForward(filePath, title) {
-      this.open(filePath);
+      this.open(filePath, true);
       this.form.title = this.form.bt1 = String(title || "").trim() || fileStem(filePath);
       this.onMetaNext();
     },
@@ -1237,7 +1240,9 @@ export default {
       this.checkedPlatformIds = [];
       this.checkAllPlatforms = false;
       this.checkAllIndeterminate = false;
-      this.batchCreativeStatement = CREATIVE_STATEMENT_DEFAULT;
+      this.batchCreativeStatement = this.forwarding
+        ? CREATIVE_STATEMENT_VALUES.REPOST
+        : CREATIVE_STATEMENT_DEFAULT;
     },
     resetPlatformVideoLinks() {
       this.platformVideoLinks = {};
@@ -1559,7 +1564,11 @@ export default {
       const next = { ...this.platformStatements };
       leaves.forEach((node) => {
         if (!next[node.id]) {
-          next[node.id] = normalizeCreativeStatement(defaultValue);
+          const repost = this.forwarding && getCreativeStatementOptionsForPlatform(node.pt)
+            .some((option) => option.value === CREATIVE_STATEMENT_VALUES.REPOST);
+          next[node.id] = repost
+            ? CREATIVE_STATEMENT_VALUES.REPOST
+            : normalizeCreativeStatement(defaultValue);
         }
       });
       this.platformStatements = next;
@@ -1809,6 +1818,7 @@ export default {
     },
 
     resetState() {
+      this.forwarding = false;
       this.localFilePath = "";
       this.bqTags = [];
       this.bqComposing = false;
