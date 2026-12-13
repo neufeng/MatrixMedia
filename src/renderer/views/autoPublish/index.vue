@@ -72,6 +72,15 @@
           </template>
         </el-table-column>
         <el-table-column prop="message" label="说明" min-width="200" show-overflow-tooltip />
+        <el-table-column label="热点与出处" min-width="150">
+          <template slot-scope="{ row }">
+            <details v-if="row.sourceUrl">
+              <summary>{{ row.eventDate }} {{ row.anchor }}</summary>
+              <span style="word-break: break-all; user-select: text">{{ row.sourceUrl }}</span>
+            </details>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="contentPreview" label="正文预览" min-width="120" show-overflow-tooltip />
       </el-table>
     </el-card>
@@ -114,16 +123,22 @@
             当前所选账号不在{{ editing.pt }}账号列表中，请重新选择
           </p>
         </el-form-item>
+        <el-form-item label="联网找热点">
+          <el-switch v-model="editing.liveTopics" />
+          <div v-if="editing.liveTopics">
+            每次通过 xAI 搜索今昨新进展，可能额外计费。无合适来源时不发帖。建议先仅生成，在历史中核对出处。
+          </div>
+        </el-form-item>
         <el-form-item label="选题 / 提示词" required>
           <el-input
             v-model="editing.topicPrompt"
             type="textarea"
             :rows="4"
-            placeholder="描述要写什么；涉及时事请附上可核实素材，否则将生成观点型短帖"
+            :placeholder="editing.liveTopics ? '例如：关注外卖平台规则变化，写给小店老板，算清优惠成本由谁承担' : '填写具体场景、读者和想讨论的分歧，涉及时事请附素材'"
           />
         </el-form-item>
         <el-form-item label="配图提示词">
-          <el-input v-model="editing.imagePrompt" type="textarea" :rows="2" placeholder="留空则根据选题自动生成" />
+          <el-input v-model="editing.imagePrompt" type="textarea" :rows="2" placeholder="按最终正文配图，可补充画风、构图等偏好" />
         </el-form-item>
         <el-form-item label="生成配图">
           <el-switch v-model="editing.generateImage" />
@@ -202,6 +217,7 @@ function blankTask() {
     phone: "",
     textType: "weitoutiao",
     topicPrompt: "",
+    liveTopics: true,
     imagePrompt: "",
     generateImage: true,
     schedule: { type: "once", onceAt: "", dailyTime: "10:00:00", endDate: "", maxRuns: null },
@@ -293,6 +309,7 @@ export default {
         this.editing = {
           ...blankTask(),
           ...JSON.parse(JSON.stringify(row)),
+          liveTopics: row.liveTopics === true,
           oncePicker: row.schedule && row.schedule.onceAt ? row.schedule.onceAt : "",
           dailyPicker: (row.schedule && row.schedule.dailyTime) || "10:00:00",
         };
@@ -321,6 +338,7 @@ export default {
         phone: e.phone,
         textType: "weitoutiao",
         topicPrompt: e.topicPrompt,
+        liveTopics: e.liveTopics === true,
         imagePrompt: e.imagePrompt,
         generateImage: e.generateImage,
         schedule,

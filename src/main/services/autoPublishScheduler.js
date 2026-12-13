@@ -69,12 +69,17 @@ async function executeOne(task, { scheduled = false } = {}) {
   try {
     const xai = deps.xaiStore.resolve();
     const assetsDir = ensureAssetsDir(deps.app);
+    const recent = deps.store.list().runs.filter(r =>
+      r.taskId === execTask.id && r.contentPreview &&
+      (r.status === "success" || r.status === "needs_attention") &&
+      (dryRun || !r.dryRun)
+    ).slice(0, 8);
     const result = await runAutoPublishTask({
       task: execTask,
       xaiProvider: xai,
       assetsDir,
       dryRun,
-      deps: { publishTimeoutMs: PUBLISH_TIMEOUT_MS, ...deps.engineDeps },
+      deps: { recent, publishTimeoutMs: PUBLISH_TIMEOUT_MS, ...deps.engineDeps },
     });
 
     const finishedAt = Date.now();
@@ -88,6 +93,7 @@ async function executeOne(task, { scheduled = false } = {}) {
         status: "success",
         stage: "完成",
         message: result.message,
+        ...result.source,
         contentPreview: result.contentPreview,
         imagePath: result.imagePath,
         dryRun: true,
@@ -106,6 +112,7 @@ async function executeOne(task, { scheduled = false } = {}) {
         status: "needs_attention",
         stage: "发布",
         message: result.message,
+        ...result.source,
         contentPreview: result.contentPreview,
         imagePath: result.imagePath,
         dryRun: false,
@@ -124,6 +131,7 @@ async function executeOne(task, { scheduled = false } = {}) {
         status: result.loginRequired ? "login_required" : "failed",
         stage: "发布",
         message: result.message,
+        ...result.source,
         contentPreview: result.contentPreview,
         imagePath: result.imagePath,
         dryRun: false,
@@ -141,6 +149,7 @@ async function executeOne(task, { scheduled = false } = {}) {
       status: "success",
       stage: "完成",
       message: result.message,
+      ...result.source,
       contentPreview: result.contentPreview,
       imagePath: result.imagePath,
       dryRun: false,

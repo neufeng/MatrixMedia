@@ -6,12 +6,8 @@ import ptConfig from "../config/ptConfig";
 import { runPuppeteerTask } from "./puppeteerFile";
 import { buildAccountPartitionOf } from "../../shared/accountIdentity.js";
 import { findAccountRecordFlexible } from "./accountLookup.js";
-import { generateWeitoutiaoText, generateWeitoutiaoImage, saveXaiImageToDir } from "./xaiClient.js";
-import {
-  clipWeitoutiaoContent,
-  previewContent,
-  shouldAutoPublishDryRun,
-} from "../../shared/autoPublishTask.js";
+import { selectLiveTopic, generateWeitoutiaoText, generateWeitoutiaoImage, saveXaiImageToDir } from "./xaiClient.js";
+import { shouldAutoPublishDryRun } from "../../shared/autoPublishTask.js";
 
 /**
  * 单任务执行：xAI 生成 → 本地落图 → 复用 Puppeteer 微头条发布。
@@ -30,18 +26,23 @@ export async function runAutoPublishTask({
   const imageModel = String(task.imageModel || "").trim() || xaiProvider.imageModel;
   const signal = deps.signal;
 
+  const recent = deps.recent || [];
+  const live = task.liveTopics === true
+    ? await selectLiveTopic({ ...xaiProvider, chatModel }, task.topicPrompt, recent, signal)
+    : null;
+  const source = live ? { anchor: live.anchor, sourceUrl: live.url, eventDate: live.date } : {};
   const textResult = await generateWeitoutiaoText(
     { ...xaiProvider, chatModel },
     task.topicPrompt,
-    { signal, chatModel }
+    { signal, chatModel, live, recent, runCount: task.runCount }
   );
-  const content = clipWeitoutiaoContent(textResult.content);
+  const content = textResult.content;
 
   let imagePath = "";
   if (task.generateImage !== false) {
     const img = await generateWeitoutiaoImage(
       { ...xaiProvider, imageModel },
-      task.topicPrompt,
+      content,
       task.imagePrompt,
       { signal, imageModel }
     );
@@ -53,7 +54,8 @@ export async function runAutoPublishTask({
     return {
       dryRun: true,
       content,
-      contentPreview: previewContent(content),
+      source,
+      contentPreview: content,
       imagePath,
       message: "已完成 xAI 生成（未开启正式自动发布，未调用平台发布）",
     };
@@ -145,7 +147,8 @@ export async function runAutoPublishTask({
   return {
     dryRun: false,
     content,
-    contentPreview: previewContent(content),
+    source,
+    contentPreview: content,
     imagePath,
     publishOk: ok && !abnormal,
     publishAbnormal: abnormal,

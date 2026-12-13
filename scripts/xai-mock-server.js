@@ -4,7 +4,7 @@ const http = require("http");
 
 const VALID_KEY = "xai-test-key-1234567890";
 
-function createXaiMockServer() {
+function createXaiMockServer(fixtures = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -19,11 +19,16 @@ function createXaiMockServer() {
         res.end(JSON.stringify({ error: { message: "Invalid API Key" } }));
         return;
       }
+      if (req.url === "/v1/responses" && fixtures.search) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify((fixtures.searchQueue || []).shift() || fixtures.search));
+        return;
+      }
       if (req.url === "/v1/chat/completions") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
-            choices: [{ message: { content: "今天阳光很好，适合喝一杯手冲咖啡，记录下慢生活的小确幸。" } }],
+            choices: [{ message: { content: (fixtures.posts || []).shift() || "今天阳光很好，适合喝一杯手冲咖啡，记录下慢生活的小确幸。" } }],
           })
         );
         return;

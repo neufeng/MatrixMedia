@@ -70,7 +70,7 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
   }
 
   function toPublicTask(task) {
-    const nextRunAt = task.enabled ? computeNextRunAt(task) : null;
+    const nextRunAt = task.enabled ? computeNextRunAt(task, now()) : null;
     return {
       ...task,
       nextRunAt,
@@ -156,7 +156,7 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
       const idx = data.tasks.findIndex((t) => t.id === String(id));
       if (idx < 0) throw new Error("任务不存在");
       const task = { ...data.tasks[idx], enabled: enabled === true, updatedAt: now() };
-      task.nextRunAt = task.enabled ? computeNextRunAt(task) : null;
+      task.nextRunAt = task.enabled ? computeNextRunAt(task, now()) : null;
       data.tasks.splice(idx, 1, task);
       write(data);
       return toPublicTask(task);
@@ -232,7 +232,10 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
         status: String(entry.status || "failed"),
         stage: String(entry.stage || ""),
         message: String(entry.message || "").slice(0, 2000),
-        contentPreview: previewContent(entry.contentPreview || "", 80),
+        contentPreview: previewContent(entry.contentPreview || "", 200),
+        anchor: entry.anchor || "",
+        sourceUrl: entry.sourceUrl || "",
+        eventDate: entry.eventDate || "",
         imagePath: entry.imagePath ? path.basename(String(entry.imagePath)) : "",
         dryRun: entry.dryRun === true,
         allowRealPublishAtRun: isStrictTrue(entry.allowRealPublishAtRun),
