@@ -266,3 +266,78 @@ test('逐行读取下载进度，区分音轨、画面和合并，未知大小�
   assert.equal(updates[2].percent, 100)
   assert.deepEqual(updates[3], { stage: 'merge' })
 })
+
+test('采集进度按来源统计，区分重复、已有视频和失败来源', async () => {
+  const s = initial()
+  s.topics = ['cats', 'dogs']
+  s.following = [channel]
+  s.videos[rows[0].id] = { channel, name: 'Example' }
+  const updates = []
+  const result = await scan(
+    s,
+    async ([, , , , url]) => {
+      if (url.includes('cats')) throw Error('网络错误')
+      return rows
+        .slice(0, 2)
+        .map((row) => JSON.stringify(row))
+        .join('\n')
+    },
+    (event) => updates.push(event)
+  )
+  assert.deepEqual(
+    updates.map((x) => x.percent),
+    [0, 33, 66, 100]
+  )
+  assert.equal(updates[0].source, '博主 · Example')
+  assert.equal(updates[2].source, '关键词 · dogs')
+  assert.equal(updates[2].failed, 1)
+  assert.equal(updates[3].hits, 4)
+  assert.equal(updates[3].added, 1)
+  assert.match(result, /新增 1 条/)
+})
+
+test('采集器不可用时不会把未执行来源算作完成', async () => {
+  const updates = []
+  await scan(
+    initial(),
+    async () => {
+      throw Object.assign(Error('missing'), { code: 'ENOENT' })
+    },
+    (event) => updates.push(event)
+  )
+  assert.equal(updates.at(-1).completed, 1)
+  assert.equal(updates.at(-1).failed, 1)
+  assert.equal(
+    updates.at(-1).percent,
+    Math.floor(100 / initial().topics.length)
+  )
+})
+
+test('方向筛选保留多次命中的分类，博主统计跟随筛选，关注更新不清空分类', async () => {
+  const { presets } = require('../src/shared/youtubeTopics')
+  const s = initial()
+  const keys = Object.keys(presets)
+  s.topics = keys.map((key) => presets[key][0])
+  let i = 0
+  await scan(s, async () => JSON.stringify(rows[i++ === 2 ? 1 : 0]))
+  assert.deepEqual(s.videos[rows[0].id].categories, keys.slice(0, 2))
+  assert.equal(rank(s).videos.length, 2)
+  assert.equal(rank(s, keys[2]).creators[0].count, 1)
+  assert.equal(rank(s, keys[2]).videos[0].id, rows[1].id)
+  s.only = true
+  s.following = [channel]
+  await scan(s, async () => JSON.stringify(rows[0]))
+  assert.equal(rank(s, keys[0]).videos.length, 1)
+})
+
+test('方向内优先相关标题，全部候选仍按播放量排列', () => {
+  const s = initial()
+  const categories = ['创意物品']
+  s.videos = {
+    a: { title: 'Official Trailer', channel: 'A', views: 100000, categories },
+    b: { title: 'Interactive plush', channel: 'B', views: 80, categories },
+  }
+  assert.equal(rank(s).videos[0].channel, 'A')
+  assert.equal(rank(s, '创意物品').videos[0].channel, 'B')
+  assert.equal(rank(s, '创意物品').creators[0].id, 'B')
+})

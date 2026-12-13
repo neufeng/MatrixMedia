@@ -24,7 +24,7 @@
           type="primary"
           size="small"
           icon="el-icon-refresh"
-          @click="request('scan')"
+          @click="scan"
           >立即采集</el-button
         >
       </div>
@@ -47,9 +47,27 @@
         >前往视频管理查看各平台发布进度</el-button
       >
     </el-alert>
+    <div class="topics">
+      <el-radio-group
+        v-model="category"
+        size="small"
+        @change="
+          channel = '';
+          limit = 36;
+        "
+      >
+        <el-radio-button label=""
+          >全部方向 {{ state.videos.length }}</el-radio-button
+        >
+        <el-radio-button v-for="key in categories" :key="key" :label="key"
+          >{{ key }} {{ categoryCounts[key] }}</el-radio-button
+        >
+      </el-radio-group>
+      <small>按搜索词归类，分方向浏览时优先显示标题相关的作品。</small>
+    </div>
     <div class="columns">
       <aside>
-        <h3>推荐博主</h3>
+        <h3>推荐博主 · {{ filtered.creators.length }}</h3>
         <el-switch
           v-model="only"
           active-text="只看关注"
@@ -57,7 +75,7 @@
         />
         <p>本地关注仅用于筛选。YouTube 订阅需单独确认。</p>
         <div
-          v-for="c in state.creators"
+          v-for="c in filtered.creators"
           :key="c.id"
           class="author"
           :class="{ active: channel === c.id }"
@@ -141,6 +159,14 @@
       append-to-body
       @open="reset"
     >
+      <p>点击添加该方向的搜索词，删除对应行可停止采集。</p>
+      <el-button
+        v-for="key in categories"
+        :key="key"
+        size="mini"
+        @click="addCategory(key)"
+        >+ {{ key }}</el-button
+      >
       <p>搜索关键词，每行一个</p>
       <el-input type="textarea" :rows="5" v-model="topics" />
       <p>每日下载上限（手动和自动共用，0 为暂停）</p>
@@ -159,7 +185,7 @@
     </el-dialog>
     <el-dialog
       :visible="!!transfer"
-      :title="transfer && transfer.forward ? '准备转发' : '下载视频'"
+      :title="transfer && transfer.heading"
       width="460px"
       append-to-body
       :close-on-click-modal="false"
@@ -167,7 +193,7 @@
       :show-close="false"
     >
       <div v-if="transfer" class="transfer">
-        <strong>{{ transfer.title }}</strong>
+        <strong>{{ progress.source || transfer.title }}</strong>
         <div class="head">
           <span
             ><i v-if="progress.percent == null" class="el-icon-loading" />
@@ -180,6 +206,10 @@
           :percentage="progress.percent"
           :stroke-width="8"
         />
+        <small v-if="progress.stage === 'scan' && progress.total">
+          命中 {{ progress.hits }} 条（含重复） · 新增 {{ progress.added }} 条 ·
+          失败 {{ progress.failed }} 个来源
+        </small>
         <small v-if="progress.downloaded != null">
           {{ size(progress.downloaded)
           }}<template v-if="progress.total">
@@ -202,6 +232,7 @@
 </template>
 <script>
 import { ipcRenderer, shell } from "electron";
+import { presets, rank } from "../../../shared/youtubeTopics.js";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 export default {
   name: "OverseasVideos",
@@ -226,6 +257,8 @@ export default {
       settings: false,
       topics: "",
       quota: 5,
+      category: "",
+      categories: Object.keys(presets),
       channel: "",
       local: false,
       only: false,
@@ -234,6 +267,12 @@ export default {
   },
   computed: {
     stageText() {
+      if (this.progress.stage === "scan") {
+        const { completed, total } = this.progress;
+        return total
+          ? `已处理 ${completed} / ${total} 个来源`
+          : "正在准备采集…";
+      }
       return (
         {
           resolve: "正在获取视频信息",
@@ -245,11 +284,24 @@ export default {
         }[this.progress.stage] || "正在准备视频"
       );
     },
+    categoryCounts() {
+      return Object.fromEntries(
+        this.categories.map((key) => [
+          key,
+          this.state.videos.filter(
+            (v) => v.categories && v.categories.includes(key)
+          ).length,
+        ])
+      );
+    },
+    filtered() {
+      return this.category ? rank(this.state, this.category) : this.state;
+    },
     selected() {
-      return this.state.creators.find((c) => c.id === this.channel);
+      return this.filtered.creators.find((c) => c.id === this.channel);
     },
     videos() {
-      return this.state.videos.filter(
+      return this.filtered.videos.filter(
         (v) =>
           (!this.local || v.available) &&
           (!this.selected || v.channel === this.channel)
@@ -271,12 +323,46 @@ export default {
         ? (bytes / 1024).toFixed(1) + " KB"
         : (bytes / 1048576).toFixed(1) + " MB";
     },
+    scan() {
+      return this.withProgress(
+        "scan",
+        undefined,
+        { heading: "正在采集 YouTube 视频", title: "正在读取采集来源…" },
+        "scan"
+      );
+    },
+    async withProgress(action, id, transfer, stage) {
+      if (this.busy || this.transfer) return;
+      this.transfer = transfer;
+      this.progress = { stage };
+      this.elapsed = 0;
+      const start = Date.now();
+      this._timer = setInterval(() => {
+        this.elapsed = Math.floor((Date.now() - start) / 1000);
+      }, 1000);
+      this._onProgress = (_, data) => {
+        if (data.id === id) this.progress = data;
+      };
+      ipcRenderer.on("overseas:progress", this._onProgress);
+      try {
+        return await this.request(action, id);
+      } finally {
+        this.stopProgress();
+      }
+    },
     stopProgress() {
       clearInterval(this._timer);
       if (this._onProgress)
         ipcRenderer.removeListener("overseas:progress", this._onProgress);
       this._onProgress = null;
       this.transfer = null;
+    },
+    addCategory(key) {
+      const current = this.topics
+        .split("\n")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      this.topics = [...new Set([...current, ...presets[key]])].join("\n");
     },
     followed(id) {
       return this.state.following.includes(id);
@@ -391,23 +477,12 @@ export default {
         return;
       if (this.busy || this.transfer) return;
       this.submitted = false;
-      this.transfer = { title: v.title, forward };
-      this.progress = { stage: v.available ? "verify" : "resolve" };
-      this.elapsed = 0;
-      const start = Date.now();
-      this._timer = setInterval(() => {
-        this.elapsed = Math.floor((Date.now() - start) / 1000);
-      }, 1000);
-      this._onProgress = (_, data) => {
-        if (data.id === v.id) this.progress = data;
-      };
-      ipcRenderer.on("overseas:progress", this._onProgress);
-      let result;
-      try {
-        result = await this.request(forward ? "prepare" : "download", v.id);
-      } finally {
-        this.stopProgress();
-      }
+      const result = await this.withProgress(
+        forward ? "prepare" : "download",
+        v.id,
+        { title: v.title, forward, heading: forward ? "准备转发" : "下载视频" },
+        v.available ? "verify" : "resolve"
+      );
       if (forward && result && this.$refs.publisher)
         this.$refs.publisher.openForward(result.filePath, v.title);
     },
@@ -415,6 +490,13 @@ export default {
 };
 </script>
 <style scoped>
+.topics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
 .transfer .head {
   margin: 16px 0 12px;
 }

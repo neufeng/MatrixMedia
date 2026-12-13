@@ -1,3 +1,4 @@
+const { presets, categoryFor, rank } = require('../../shared/youtubeTopics')
 const { progressArgs, watchProgress } = require('./youtubeProgress')
 const fs = require('fs')
 const path = require('path')
@@ -13,7 +14,7 @@ function createRadar(root, binary, fetcher) {
     approved: [],
     topics: [
       'funny animal moments shorts',
-      'amazing inventions shorts',
+      ...Object.values(presets).flat(),
       'unexpected ending shorts',
     ],
     only: false,
@@ -45,38 +46,20 @@ function createRadar(root, binary, fetcher) {
     const { stdout } = await job
     return stdout.trim()
   }
-  function rank(s) {
-    const videos = Object.values(s.videos)
-      .filter((v) => !s.only || s.following.includes(v.channel))
-      .sort((a, b) => b.views - a.views)
-    const groups = new Map()
-    for (const v of videos) {
-      if (!groups.has(v.channel))
-        groups.set(v.channel, {
-          id: v.channel,
-          name: v.name,
-          count: 0,
-          views: 0,
-          score: 0,
-        })
-      const g = groups.get(v.channel)
-      g.count++
-      g.score += Math.log10(1 + v.views)
-      g.views += v.views
-    }
-    const creators = [...groups.values()].sort(
-      (a, b) => b.score / Math.sqrt(b.count) - a.score / Math.sqrt(a.count)
+  async function scan(s, fetch = fetcher || run, notify) {
+    const names = new Map(
+      Object.values(s.videos).map((v) => [v.channel, v.name])
     )
-    return { creators, videos }
-  }
-  async function scan(s, fetch = fetcher || run) {
     const sources = s.following.map((id) => ({
       id,
+      label: '博主 · ' + (names.get(id) || id),
       url: 'https://www.youtube.com/channel/' + id + '/shorts',
     }))
     if (!s.only)
       for (const topic of s.topics)
         sources.push({
+          category: categoryFor(topic),
+          label: '关键词 · ' + topic,
           url:
             'https://www.youtube.com/results?search_query=' +
             encodeURIComponent(topic) +
@@ -85,7 +68,23 @@ function createRadar(root, binary, fetcher) {
     if (!sources.length) throw Error('请先关注博主或填写关键词')
     const errors = []
     let hits = 0
-    for (const { id, url } of sources) {
+    let added = 0
+    let completed = 0
+    function report(source) {
+      if (notify)
+        notify({
+          stage: 'scan',
+          source,
+          completed,
+          total: sources.length,
+          percent: Math.floor((100 * completed) / sources.length),
+          hits,
+          added,
+          failed: errors.length,
+        })
+    }
+    for (const { id, url, label, category } of sources) {
+      report(label)
       try {
         const data = await fetch([
           '--flat-playlist',
@@ -109,7 +108,11 @@ function createRadar(root, binary, fetcher) {
             x.uploader ||
             Object.values(s.videos).find((v) => v.channel === channel)?.name ||
             channel
+          if (!s.videos[x.id]) added++
+          const categories = new Set(s.videos[x.id]?.categories || [])
+          if (category) categories.add(category)
           s.videos[x.id] = {
+            categories: [...categories],
             id: x.id,
             title: x.title,
             channel,
@@ -129,8 +132,11 @@ function createRadar(root, binary, fetcher) {
           break
         }
         errors.push(e.message.slice(-300))
+      } finally {
+        completed++
       }
     }
+    report('正在保存采集结果')
     s.scanWarning = errors.length
       ? [...new Set(errors)].slice(0, 3).join('\n')
       : !hits
@@ -139,7 +145,9 @@ function createRadar(root, binary, fetcher) {
     return (
       '本轮命中 ' +
       hits +
-      ' 条（含重复），失败来源 ' +
+      ' 条（含重复），新增 ' +
+      added +
+      ' 条，失败来源 ' +
       errors.length +
       ' 个。' +
       errors.join('\n')
@@ -371,7 +379,8 @@ function createRadar(root, binary, fetcher) {
       } else if (action === 'scan' || action === 'save') {
         settings(s, data)
         save(s)
-        message = action === 'scan' ? await scan(s) : '已保存'
+        message =
+          action === 'scan' ? await scan(s, undefined, notify) : '已保存'
       } else if (action !== 'state') throw Error('未知操作')
       if (action !== 'state') save(s)
 
