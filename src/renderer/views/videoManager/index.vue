@@ -204,6 +204,7 @@
 
 <script>
 import { ipcRenderer } from "electron";
+import { persistPublishReceipt } from "@/utils/publishReceipt";
 import dataRequest from "@/utils/dataRequest";
 import copyToClipboard from "@/utils/copy";
 import ptConfig from "@/utils/configUrl";
@@ -245,18 +246,21 @@ export default {
   },
   mounted() {
     this._onPuppeteerDone = (event, data) => {
+      if (data.overseasForward) return;
       const { taskId } = data;
       const handler = this.taskHandlers.get(taskId);
       if (handler) {
         handler(data);
         this.taskHandlers.delete(taskId);
       } else {
-        this.syncPublishProgress(data);
+        this.syncPublishProgress(data).catch((err) => this.$message.error(err.message));
       }
     };
+    this.$root.$on("forward-record-updated", this.loadRecords);
     ipcRenderer.on("puppeteerFile-done", this._onPuppeteerDone);
   },
   beforeDestroy() {
+    this.$root.$off("forward-record-updated", this.loadRecords);
     ipcRenderer.removeListener("puppeteerFile-done", this._onPuppeteerDone);
   },
   activated() {
@@ -404,11 +408,6 @@ export default {
     // ── 发布失败截图 ────────────────────────────────────────────
     // 主进程在平台 handler 失败、或「发布会话疑似没发出去」时截图，
     // 文件名随 donePayload.failScreenshot 返回。这里只负责落库 + 展示。
-    pickFailScreenshot(payload, row) {
-      const shot = payload && payload.failScreenshot;
-      if (shot) return String(shot);
-      return String((row && row.failScreenshot) || "");
-    },
     hasFailScreenshot(row) {
       return !!this.getFailScreenshot(row);
     },
@@ -857,98 +856,7 @@ export default {
         );
         return;
       }
-      const row = this.fillPublishStats(target.row);
-      if (donePayload.skipped) {
-        await dataRequest({
-          type: "update",
-          fileName: "pushData",
-          item: {
-            id: row.id,
-            date: target.date,
-            publishStatus: "skipped",
-            lastPublishMessage:
-              donePayload.message || "用户关闭窗口，已跳过发布",
-            lastPublishAt: Date.now(),
-          },
-        });
-        this.loadRecords();
-        return;
-      }
-      const success = !!donePayload.status;
-      const isDraftMode =
-        donePayload.publishMode === "draft" ||
-        donePayload.publishToDraft === true;
-      // 发布成功后平台会自动跳成功页；5 秒后地址没变说明疑似没发出去，
-      // 主进程用 publishAbnormal 标记，这里单独记为「发布异常」而不是成功。
-      const abnormal = success && donePayload.publishAbnormal === true;
-      // 主进程在失败/异常瞬间截了发布页的图，这里存进记录，之后可以直接回看
-      const failScreenshot = this.pickFailScreenshot(donePayload, row);
-      if (abnormal) {
-        await dataRequest({
-          type: "update",
-          fileName: "pushData",
-          item: {
-            id: row.id,
-            date: target.date,
-            publishAbnormalCount:
-              this.normalizeCount(row.publishAbnormalCount) + 1,
-            publishStatus: "abnormal",
-            ...(failScreenshot ? { failScreenshot } : {}),
-            lastPublishMessage:
-              donePayload.message ||
-              "发布异常：点击发布后 5 秒页面地址未变化，请到平台确认",
-            lastPublishAt: Date.now(),
-          },
-        });
-        this.$notify({
-          title: "发布异常",
-          message:
-            donePayload.message ||
-            `${donePayload.pt || ""} 发布后页面未跳转，请到平台确认是否已发布`,
-          type: "error",
-          duration: 0,
-        });
-        this.loadRecords();
-        return;
-      }
-      await dataRequest({
-        type: "update",
-        fileName: "pushData",
-        item: {
-          id: row.id,
-          date: target.date,
-          publishSuccessCount: success
-            ? row.publishSuccessCount + 1
-            : row.publishSuccessCount,
-          publishFailCount: success
-            ? row.publishFailCount
-            : row.publishFailCount + 1,
-          publishMode: isDraftMode ? "draft" : row.publishMode || "publish",
-          publishStatus: success
-            ? isDraftMode
-              ? "draft"
-              : "success"
-            : "failed",
-          // 成功/存草稿时清掉旧截图，避免把上一次失败的画面留在成功记录上
-          failScreenshot: success ? "" : failScreenshot,
-          lastPublishMessage:
-            donePayload.message ||
-            (success
-              ? isDraftMode
-                ? "保存草稿成功"
-                : "发布成功"
-              : "发布失败"),
-          lastPublishAt: Date.now(),
-        },
-      });
-      if (donePayload.needsAttention) {
-        this.$notify({
-          title: "发布任务需要处理",
-          message: donePayload.message || "任务已转为草稿，请前往平台检查",
-          type: "warning",
-          duration: 0,
-        });
-      }
+      await persistPublishReceipt(donePayload, target.row, target.date, this.$notify);
       this.loadRecords();
     },
     openFeatureWall() {

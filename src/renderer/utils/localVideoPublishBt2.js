@@ -30,3 +30,16 @@ export function isBt2SelectAllShortcut(event) {
 export function isVideohaoBt2AllowedChar(value) {
   return VIDEOHAO_BT2_ALLOWED_REG.test(String(value || ""));
 }
+
+// 视频号没有通用标题输入框。英文优先从词边界截断，过短时由用户补充。
+export function suggestVideohaoShortTitle(title) {
+  const clean = String(title || "")
+    .replace(/[^\u4e00-\u9fa5A-Za-z0-9]+/g, " ")
+    .trim();
+  let value = clean.slice(0, 16).trim();
+  if (/[a-z0-9]/i.test(clean[15] || "") && /[a-z0-9]/i.test(clean[16] || "")) {
+    const boundary = value.lastIndexOf(" ");
+    if (boundary >= 6) value = value.slice(0, boundary);
+  }
+  return value.length >= 6 ? value : "";
+}

@@ -11,6 +11,7 @@ const assert = require("assert");
 const {
   isBt2SelectAllShortcut,
   sanitizeVideohaoBt2Input,
+  suggestVideohaoShortTitle,
   validateVideohaoBt2,
 } = require("../src/renderer/utils/localVideoPublishBt2");
 
@@ -27,6 +28,11 @@ assert.strictEqual(sanitizeVideohaoBt2Input("标题-测试#标签"), "标题测�
 assert.strictEqual(isBt2SelectAllShortcut({ key: "a", ctrlKey: true }), true);
 assert.strictEqual(isBt2SelectAllShortcut({ key: "A", metaKey: true }), true);
 assert.strictEqual(isBt2SelectAllShortcut({ key: "a" }), false);
+
+assert.strictEqual(suggestVideohaoShortTitle("🐒🐧 Animal Olympic Dive 🏊‍♂️😂 | Funny"), "Animal Olympic");
+assert.strictEqual(suggestVideohaoShortTitle("猫咪和狗狗的欢乐时光！"), "猫咪和狗狗的欢乐时光");
+assert.strictEqual(suggestVideohaoShortTitle("🎬猫！"), "");
+assert.strictEqual(suggestVideohaoShortTitle("abcdefghijklmnopqrst"), "abcdefghijklmnop");
 
 const root = path.join(__dirname, "..");
 const localPublishSource = fs.readFileSync(

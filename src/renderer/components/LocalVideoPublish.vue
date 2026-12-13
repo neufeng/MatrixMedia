@@ -363,6 +363,15 @@
       width="920px"
       @close="handleAttrsClose"
     >
+      <el-form v-if="needsSphTitle" label-width="120px" size="small">
+        <el-form-item label="视频号短标题" required>
+          <el-input v-model="form.shortTitle" maxlength="16" show-word-limit
+            placeholder="请填写 6～16 字的短标题，仅限中文、英文、数字和空格" />
+        </el-form-item>
+        <el-form-item label="视频号简介">
+          <el-input v-model="sphDescription" type="textarea" :rows="2" :placeholder="form.bt1" />
+        </el-form-item>
+      </el-form>
       <p v-if="!attrsHasSph" class="bt2-tip">
         当前未勾选视频号，无需配置第三方属性，确认后可直接发布。
       </p>
@@ -724,6 +733,7 @@ import {
   isBt2SelectAllShortcut,
   isVideohaoBt2AllowedChar,
   sanitizeVideohaoBt2Input,
+  suggestVideohaoShortTitle,
   validateVideohaoBt2 as validateVideohaoBt2Value,
 } from "@/utils/localVideoPublishBt2";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
@@ -774,6 +784,8 @@ export default {
       previewVisible: false,
       localFilePath: "",
       forwarding: false,
+      sphDescriptionOverride: null,
+      suggestedShortTitle: "",
       bqTags: [],
       bqComposing: false,
       platformStatements: {},
@@ -857,6 +869,20 @@ export default {
         });
       });
       return result;
+    },
+    sphDescription: {
+      get() {
+        return this.sphDescriptionOverride ?? (this.form.description.trim() || this.form.bt1.trim());
+      },
+      set(value) {
+        this.sphDescriptionOverride = value;
+      },
+    },
+    needsSphTitle() {
+      return this.checkedPlatformNodes.some((node) =>
+        this.isVideohaoPlatform(node) && (this.forwarding ||
+          this.getPlatformStatement(node.id) === CREATIVE_STATEMENT_VALUES.REPOST)
+      );
     },
     attrsHasSph() {
       return this.checkedPlatformNodes.some((node) =>
@@ -1035,6 +1061,8 @@ export default {
     // filePath 为空时直接弹窗、由拖入区选文件；有值则带入并重置表单
     open(filePath, forwarding = false) {
       this.forwarding = forwarding;
+      this.sphDescriptionOverride = null;
+      this.suggestedShortTitle = "";
       this.localFilePath = filePath || "";
       const defaultTitle = fileStem(filePath);
       this.bqTags = [];
@@ -1088,6 +1116,9 @@ export default {
         this.$message.warning("缺少历史视频路径，无法重发");
         return false;
       }
+      this.forwarding = false;
+      this.sphDescriptionOverride = null;
+      this.suggestedShortTitle = "";
       this.localFilePath = filePath;
       const defaultTitle = fileStem(filePath);
       const form = payload.form || {};
@@ -1224,6 +1255,9 @@ export default {
         { shortTitle: this.getPlatformVideoLinkShortTitle(platformNode.id) }
       );
       if (!link.ok) throw new Error(link.error);
+      const sphText = this.isVideohaoPlatform(platformNode) && this.needsSphTitle
+        ? this.sphDescription.trim() || baseVideo.data.title
+        : "";
       return {
         ...baseVideo,
         publishOptions: {
@@ -1231,6 +1265,7 @@ export default {
         },
         data: {
           ...baseVideo.data,
+          ...(sphText ? { description: sphText, bdText: sphText, bt2: sphText } : {}),
           creativeStatement: this.getPlatformStatement(platformNode.id),
         },
       };
@@ -1781,6 +1816,12 @@ export default {
         this.$message.warning("请至少选择一个平台");
         return;
       }
+      if (this.needsSphTitle) {
+        if (!this.form.shortTitle.trim() || this.form.shortTitle === this.suggestedShortTitle) {
+          this.suggestedShortTitle = suggestVideohaoShortTitle(this.form.bt1);
+          this.form.shortTitle = this.suggestedShortTitle;
+        }
+      }
       // 先打开第 3 步，再关第 2 步，避免 platform close 误触发 resetState
       this.attrsVisible = true;
       this.platformVisible = false;
@@ -1819,6 +1860,8 @@ export default {
 
     resetState() {
       this.forwarding = false;
+      this.sphDescriptionOverride = null;
+      this.suggestedShortTitle = "";
       this.localFilePath = "";
       this.bqTags = [];
       this.bqComposing = false;
@@ -2012,6 +2055,10 @@ export default {
         return;
       }
       const hasVideohao = platforms.some(this.isVideohaoPlatform);
+      if (this.needsSphTitle && !this.form.shortTitle.trim()) {
+        this.$message.warning("请补充视频号短标题（6～16 字）");
+        return;
+      }
       if (hasVideohao && this.form.shortTitle && this.form.shortTitle.trim()) {
         // 仅当用户填写了短标题时才校验规则（6～16 字、无特殊标点）
         const bt2Error = this.validateVideohaoBt2(this.form.shortTitle);
@@ -2137,10 +2184,12 @@ export default {
           filePath: this.localFilePath,
           date: currentDate,
         });
-        ipcRenderer.send(
+        // 先保存任务再发送，避免快速回执到达时记录还不存在。
+        const dispatch = () => ipcRenderer.send(
           "puppeteerFile",
           JSON.parse(JSON.stringify(publishPayload))
         );
+        if (!this.forwarding) dispatch();
 
         const republishRecord = this.findRepublishRecord(p.pt, p);
         if (republishRecord && republishRecord.id && republishRecord.date) {
@@ -2186,10 +2235,11 @@ export default {
             },
           });
         } else {
-          dataRequest({
+          const registration = dataRequest({
             type: "add",
             fileName: "pushData",
             item: {
+              forwardTaskId: this.forwarding ? taskId : null,
               bookName: video.bookName,
               textOtherName: video.data.textOtherName,
               textType: video.textType,
@@ -2233,6 +2283,15 @@ export default {
               lastPublishAt: Date.now(),
             },
           });
+          if (this.forwarding) {
+            const response = await registration;
+            if (!response.success) {
+              this.$message.error(response.message || "发布记录保存失败，未提交转发");
+              continue;
+            }
+            publishPayload.overseasForward = true;
+            dispatch();
+          }
         }
 
         if (isXhsPlatform(p.pt)) {

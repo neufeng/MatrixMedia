@@ -3,6 +3,7 @@ import { ipcRenderer } from "electron";
 import { createPinia, PiniaVuePlugin } from "pinia";
 import Router from "vue-router";
 
+import { recordForwardReceipt } from "./utils/publishReceipt";
 import App from "./App";
 import router from "./router";
 import { usePermission } from "./permission";
@@ -47,9 +48,19 @@ if (!process.env.IS_WEB) {
 
 Vue.config.productionTip = false;
 
-new Vue({
+const root = new Vue({
   components: { App },
   router,
   pinia,
   template: "<App/>",
 }).$mount("#app");
+
+ipcRenderer.on("puppeteerFile-done", async (_, payload) => {
+  try {
+    if (await recordForwardReceipt(payload, root.$notify)) {
+      root.$emit("forward-record-updated");
+    }
+  } catch (error) {
+    root.$message.error("转发回执保存失败，请先核对平台状态：" + error.message);
+  }
+});
