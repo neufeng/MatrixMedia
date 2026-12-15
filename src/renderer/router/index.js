@@ -53,6 +53,19 @@ export const constantRouterMap = [
     ],
   },
   {
+    path: "/dramaCommentary",
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: "",
+        name: "热剧解说",
+        component: () => import("@/views/dramaCommentary/index"),
+        meta: { noSlide: true, title: "热剧解说" },
+      },
+    ],
+  },
+  {
     path: "/overseas",
     component: Layout,
     hidden: true,

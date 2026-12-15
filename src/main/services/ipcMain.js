@@ -27,7 +27,7 @@ import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerAutoPublishIpc } from "./autoPublishIpc.js";
 import { createAutoPublishStore } from "./autoPublishStore.js";
 import { createXaiKeyStore } from "./xaiKeyStore.js";
-import { testXaiConnection } from "./xaiClient.js";
+import { testXaiConnection, xaiChatCompletion } from "./xaiClient.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
@@ -66,6 +66,65 @@ export default {
       return "";
     });
 
+    const xaiKeyStore = createXaiKeyStore({
+      filePath: path.join(electronApp.getPath("userData"), "xai-settings.json"),
+      safeStorage,
+    });
+    let studio;
+    ipcMain.handle("drama:studio", (event, request) => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+          !isInternalAppUrl(event.senderFrame.url, {
+            appRoot: electronApp.getAppPath(),
+            devOrigins: process.env.NODE_ENV === "development" ? [winURL] : [],
+          })) throw new Error("仅允许应用主页面操作热剧解说");
+      if (!studio) {
+        const { resolveBusinessDataDir } = require("../../shared/projectDataRoot");
+        const root = resolveBusinessDataDir({ app: electronApp, moduleDir: path.join(__dirname, "../../.."), argv1: process.argv[1], fs });
+        const tools = electronApp.isPackaged
+          ? path.join(electronApp.getPath("userData"), "youtube")
+          : path.join(root, "..", ".mm-youtube");
+        const local = path.join(tools, "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+        const ffmpeg = process.env.FFMPEG_PATH || (fs.existsSync(local) ? local : "ffmpeg");
+        const { localVoice, resolveVoiceHome } = require("./dramaVoice");
+        studio = require("./dramaCommentary").createStudio({
+          qwen: localVoice(
+            resolveVoiceHome(tools),
+            electronApp.isPackaged
+              ? path.join(process.resourcesPath, "drama", "narrate.py")
+              : path.resolve(tools, "../scripts/drama/narrate.py")
+          ),
+          recognize: process.platform === "darwin" ? (source, dest) =>
+            require("./dramaOcr").recognize(source, dest, ffmpeg, electronApp.isPackaged
+              ? path.join(process.resourcesPath, "drama", "recognize.swift")
+              : path.resolve(tools, "../scripts/drama/recognize.swift")) : null,
+          sources: require("./dramaSources").createSources(path.join(tools, "bin"), ffmpeg),
+          dir: path.join(root, "drama-commentary"),
+          writer: require("./dramaScript").createWriter(xaiKeyStore, xaiChatCompletion),
+          ffmpeg,
+          open: file => shell.openPath(file),
+          chooseSubtitle: async () => {
+            const result = await dialog.showOpenDialog({
+              title: "选择本集 UTF-8 字幕",
+              properties: ["openFile"],
+              filters: [{ name: "字幕", extensions: ["srt"] }],
+            });
+            return result.filePaths[0];
+          },
+          choose: async () => {
+            const result = await dialog.showOpenDialog({
+              title: "选择已获授权的单集素材",
+              properties: ["openFile"],
+              filters: [{ name: "视频", extensions: ["mp4", "mov", "mkv", "m4v"] }],
+            });
+            return result.filePaths[0];
+          },
+        });
+      }
+      return studio(request, (stage) => {
+        if (!event.sender.isDestroyed()) event.sender.send("drama:progress", stage);
+      });
+    });
+
     const radar = require("./youtubeRadar").createAppRadar(electronApp);
     const subscriptions = require("./youtubeSubscriptions").createSubscriptions({dialog, shell});
     ipcMain.handle("overseas:youtube", async (event, data) => {
@@ -102,10 +161,6 @@ export default {
       }),
     });
 
-    const xaiKeyStore = createXaiKeyStore({
-      filePath: path.join(electronApp.getPath("userData"), "xai-settings.json"),
-      safeStorage,
-    });
     const autoPublishStore = createAutoPublishStore({
       filePath: path.join(electronApp.getPath("userData"), "auto-publish-tasks.json"),
     });
