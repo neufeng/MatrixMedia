@@ -81,7 +81,7 @@ export const publishVideoTool: Tool = {
       cover: {
         type: "string",
         description:
-          "Optional absolute path to a custom cover image. Effective for Douyin (dy), Kuaishou (ks) and Shipinhao (sph) single-file publish; 3:4 portrait ratio recommended (1080x1440 fits all three; Douyin auto-generates the horizontal cover from the portrait one; Shipinhao accepts jpg/png only).",
+          "Optional absolute path to a custom cover image. Toutiao (tt) recommends at least 1920x1080 for landscape covers. Also effective for Douyin (dy), Kuaishou (ks) and Shipinhao (sph) single-file publish; 3:4 portrait ratio recommended (1080x1440 fits all three; Douyin auto-generates the horizontal cover from the portrait one; Shipinhao accepts jpg/png only).",
       },
       sphProductId: {
         type: "string",

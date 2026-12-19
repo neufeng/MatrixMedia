@@ -139,7 +139,7 @@ function probeRequest(partition, timeoutMs, cookieHeader = null) {
         }
         // 其它错误码含义不明，按「未知」处理，交给 cookie 判定兜底
         const code = payload.errCode != null ? payload.errCode : payload.errcode;
-        return done({ ok: false, reason: `未知 errCode=${code}` });
+        return done({ ok: false, errCode: Number(code), reason: `未知 errCode=${code}` });
       });
     });
 

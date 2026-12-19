@@ -6,6 +6,7 @@
  * DeepSeek、通义千问（DashScope 兼容模式）、Kimi（Moonshot）、OpenAI 等均可直接使用。
  */
 
+export const XAI_LATEST_MODEL = "grok-4.7-latest";
 export const AI_GENERATE_KINDS = ["title", "body", "tags"];
 
 /** 设置页「服务商」下拉的预设，选中后自动填入接口地址和推荐模型，用户仍可修改 */
@@ -14,6 +15,7 @@ export const AI_PROVIDER_PRESETS = [
   { key: "qwen", name: "通义千问", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
   { key: "moonshot", name: "Kimi（Moonshot）", baseURL: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
   { key: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { key: "xai", name: "xAI", baseURL: "https://api.x.ai/v1", model: XAI_LATEST_MODEL, imageModel: "grok-imagine-image-2.0" },
   { key: "custom", name: "自定义（OpenAI 兼容）", baseURL: "", model: "" },
 ];
 

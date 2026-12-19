@@ -24,6 +24,11 @@ function createRadar(root, binary, fetcher) {
   })
   const channelId = /^UC[\w-]{22}$/
   const videoId = /^[\w-]{11}$/
+  const localId = /^(?:[\w-]{11}|x\.\d{1,20})$/
+  const sourceUrl = (id) =>
+    id.startsWith('x.')
+      ? 'https://x.com/i/status/' + id.slice(2)
+      : 'https://www.youtube.com/watch?v=' + id
   const save = (s) => {
     fs.writeFileSync(file + '.tmp', JSON.stringify(s, null, 2))
     fs.renameSync(file + '.tmp', file)
@@ -47,9 +52,10 @@ function createRadar(root, binary, fetcher) {
     return stdout.trim()
   }
   async function scan(s, fetch = fetcher || run, notify) {
-    const names = new Map(
-      Object.values(s.videos).map((v) => [v.channel, v.name])
-    )
+    const names = new Map([
+      ...Object.entries(s.manualCreators || {}),
+      ...Object.values(s.videos).map((v) => [v.channel, v.name]),
+    ])
     const sources = s.following.map((id) => ({
       id,
       label: '博主 · ' + (names.get(id) || id),
@@ -106,6 +112,7 @@ function createRadar(root, binary, fetcher) {
           const name =
             x.channel ||
             x.uploader ||
+            names.get(channel) ||
             Object.values(s.videos).find((v) => v.channel === channel)?.name ||
             channel
           if (!s.videos[x.id]) added++
@@ -176,7 +183,7 @@ function createRadar(root, binary, fetcher) {
       })
   }
   async function download(s, id, fetch = fetcher || run, dir = root, notify) {
-    if (!videoId.test(id) || !s.videos[id]) throw Error('未知视频')
+    if (!localId.test(id) || !s.videos[id]) throw Error('未知视频')
     if (s.downloads[id]) throw Error('已下载')
     if (used(s) >= s.limit) throw Error('今日下载已达上限')
     fs.mkdirSync(path.join(dir, 'videos'), { recursive: true })
@@ -188,6 +195,7 @@ function createRadar(root, binary, fetcher) {
         [
           '--no-playlist',
           '--no-overwrites',
+          ...(id.startsWith('x.') ? ['--playlist-items', '1'] : []),
           ...(deno ? ['--js-runtimes', 'deno:' + deno] : []),
           ...(ffmpeg
             ? ['--ffmpeg-location', ffmpeg, '--merge-output-format', 'mp4']
@@ -198,7 +206,7 @@ function createRadar(root, binary, fetcher) {
             : 'b[ext=mp4]',
           '-o',
           output,
-          'https://www.youtube.com/watch?v=' + id,
+          sourceUrl(id),
         ],
         notify
       )
@@ -206,7 +214,8 @@ function createRadar(root, binary, fetcher) {
       const why = e.stderr || e.message
       if (/sign in|not a bot|login required/i.test(why))
         throw Error(
-          'YouTube 要求登录验证。请打开原片在浏览器中核验账号；浏览器登录不会自动授权下载。可使用创作者提供的原文件。'
+          (id.startsWith('x.') ? 'X' : 'YouTube') +
+            ' 要求登录验证。请打开原片在浏览器中核验账号；浏览器登录不会自动授权下载。可使用创作者提供的原文件。'
         )
       if (/requested format is not available/i.test(why))
         throw Error(
@@ -282,11 +291,12 @@ function createRadar(root, binary, fetcher) {
     const s = fs.existsSync(file)
       ? JSON.parse(fs.readFileSync(file))
       : initial()
+    s.manualCreators ??= {}
     s.approved ??= []
     return s
   }
   function videoPath(id) {
-    if (typeof id !== 'string' || !videoId.test(id)) throw Error('视频编号无效')
+    if (typeof id !== 'string' || !localId.test(id)) throw Error('视频编号无效')
     return path.join(root, 'videos', id + '.mp4')
   }
   function exists(id) {
@@ -309,8 +319,84 @@ function createRadar(root, binary, fetcher) {
       filePath,
     }
   }
+  function parseLink(input, creator) {
+    const invalid = Error(
+      creator
+        ? '请输入 YouTube 博主主页链接'
+        : '请输入 YouTube 视频链接或 X 帖子链接'
+    )
+    let url
+    try {
+      url = new URL(input)
+    } catch {
+      throw invalid
+    }
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.port
+    )
+      throw invalid
+    if (
+      !creator &&
+      /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.hostname)
+    ) {
+      const post = url.pathname.match(
+        /^\/(?:[a-zA-Z0-9_]{1,15}|i\/web)\/status\/(\d{1,20})\/?$/
+      )
+      if (post) return 'x.' + post[1]
+      throw invalid
+    }
+    const short = url.hostname === 'youtu.be'
+    if (
+      !short &&
+      ![
+        'youtube.com',
+        'www.youtube.com',
+        'm.youtube.com',
+        'music.youtube.com',
+      ].includes(url.hostname)
+    )
+      throw invalid
+    const route = url.pathname.replace(/\/$/, '')
+    if (creator) {
+      const match = route.match(
+        /^\/(@[^/]+|channel\/UC[\w-]{22}|(?:c|user)\/[^/]+)(?:\/(?:videos|shorts|featured|streams|about))?$/
+      )
+      if (!short && match) return 'https://www.youtube.com/' + match[1]
+    } else {
+      const id = short
+        ? route.slice(1)
+        : route === '/watch'
+        ? url.searchParams.get('v')
+        : route.match(/^\/(?:shorts|embed|live)\/([\w-]+)$/)?.[1]
+      if (id && videoId.test(id)) return id
+    }
+    throw invalid
+  }
+
+  async function metadata(url, creator) {
+    const args = creator
+      ? ['--flat-playlist', '--playlist-end', '1']
+      : ['--no-playlist', '--skip-download', '--ignore-no-formats-error']
+    const deno = tool(root, 'deno')
+    if (deno) args.push('--js-runtimes', 'deno:' + deno)
+    const isX = url.startsWith('https://x.com/')
+    if (isX) args.push('--playlist-items', '1')
+    try {
+      return JSON.parse(await (fetcher || run)([...args, '-J', url]))
+    } catch (e) {
+      if (e.code === 'ENOENT') throw Error('未找到 yt-dlp，请检查安装路径')
+      if (isX)
+        throw Error('无法读取 X 视频，请检查帖子是否公开、包含视频且网络可用')
+      throw Error('无法读取 YouTube 信息，请检查链接、网络和访问权限')
+    }
+  }
+
   async function execute(data, notify) {
-    const { action, id } = data
+    const { action } = data
+    let { id } = data
     if (action === 'state') return view(read())
     fs.mkdirSync(root, { recursive: true })
     const lock = path.join(root, 'task.lock')
@@ -340,7 +426,57 @@ function createRadar(root, binary, fetcher) {
           return
         return await daily(s)
       }
-      if (['prepare', 'download'].includes(action)) {
+      if (action === 'addCreator') {
+        const x = await metadata(parseLink(data.url, true), true)
+        const channel = [x.channel_id, x.id, x.uploader_id].find(
+          (value) => typeof value === 'string' && channelId.test(value)
+        )
+        if (!channelId.test(channel))
+          throw Error('无法识别频道，请检查主页链接')
+        const name = x.channel || x.uploader || x.title || channel
+        const duplicate = !!s.manualCreators[channel]
+        delete s.manualCreators[channel]
+        s.manualCreators = { [channel]: name, ...s.manualCreators }
+        save(s)
+        const hidden = s.only && !s.following.includes(channel)
+        return view(
+          s,
+          name +
+            (duplicate ? ' 已在推荐列表' : ' 已添加') +
+            (hidden ? '，关闭「只看关注」即可查看' : '')
+        )
+      }
+      if (action === 'downloadLink') {
+        id = parseLink(data.url, false)
+        if (!s.videos[id]) {
+          if (used(s) >= s.limit) throw Error('今日下载已达上限')
+          const isX = id.startsWith('x.')
+          const info = await metadata(sourceUrl(id), false)
+          const x = isX && info.entries ? info.entries[0] : info
+          if (isX && (!x || !x.formats?.length))
+            throw Error('X 帖子没有可下载的视频')
+          if (!isX && (x.id !== id || !channelId.test(x.channel_id)))
+            throw Error('无法识别视频或所属频道')
+          s.videos[id] = {
+            id,
+            title: x.title || id,
+            ...(isX
+              ? {
+                  platform: 'x',
+                  thumbnail: /^https:\/\/pbs\.twimg\.com\//.test(x.thumbnail)
+                    ? x.thumbnail
+                    : '',
+                }
+              : { channel: x.channel_id }),
+            name: x.channel || x.uploader || (isX ? 'X' : x.channel_id),
+            views: x.view_count || 0,
+            duration: x.duration ?? null,
+            seen: day(),
+            categories: [],
+          }
+        }
+      }
+      if (['prepare', 'download', 'downloadLink'].includes(action)) {
         const f = videoPath(id)
         if (!s.videos[id]) throw Error('未知视频')
         if (!s.downloads[id] || !exists(id)) {
@@ -355,7 +491,7 @@ function createRadar(root, binary, fetcher) {
         }
         if (notify) notify({ stage: 'verify' })
         if (!exists(id)) throw Error('视频文件不可用')
-        return view(s, action === 'download' ? '已下载' : '', f)
+        return view(s, action === 'prepare' ? '' : '已下载', f)
       }
 
       let message = ''
@@ -368,7 +504,8 @@ function createRadar(root, binary, fetcher) {
       } else if (action === 'follow') {
         if (
           !channelId.test(id) ||
-          !Object.values(s.videos).some((v) => v.channel === id)
+          (!s.manualCreators[id] &&
+            !Object.values(s.videos).some((v) => v.channel === id))
         )
           throw Error('频道无效')
         s.following = s.following.includes(id)

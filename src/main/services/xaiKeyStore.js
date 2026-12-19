@@ -130,7 +130,7 @@ export function createXaiKeyStore({ filePath, safeStorage = null, fileSystem = f
     resolve() {
       const data = read();
       const apiKey = decodeKey(data.key);
-      if (!apiKey) throw new Error("尚未配置 xAI API Key，请先在「AI 定时发帖 → xAI 设置」填写");
+      if (!apiKey) throw new Error("尚未配置 xAI API Key，请先在「项目详情 → AI 设置 → 热剧解说与 AI 定时发帖（xAI）」填写");
       return {
         baseURL: data.baseURL || XAI_DEFAULT_BASE_URL,
         chatModel: data.chatModel || XAI_DEFAULT_CHAT_MODEL,

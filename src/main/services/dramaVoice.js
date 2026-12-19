@@ -104,6 +104,16 @@ function localVoice(home, worker) {
       });
     });
   }
-  return { available, generate };
+  async function preview(voice) {
+    const file = path.join(
+      reference(voice),
+      voice === "fengshen" ? "demo.wav" : "preview.wav"
+    );
+    const stat = await fs.promises.stat(file);
+    if (!stat.isFile() || stat.size > 5 * 1024 * 1024)
+      throw Error("试听文件无效或超过 5 MB");
+    return fs.promises.readFile(file);
+  }
+  return { available, generate, preview };
 }
 module.exports = { localVoice, resolveVoiceHome };

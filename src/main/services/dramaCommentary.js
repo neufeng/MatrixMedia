@@ -148,6 +148,23 @@ function createStudio({
     };
   }
   return async function handle({ action, id, data }, notify = () => {}) {
+    if (action === "previewVoice") {
+      if (typeof data?.voice !== "string") throw Error("未知配音音色");
+      const { voice } = voiceOptions(data.voice);
+      if (voice !== "tingting") return qwen.preview(voice);
+      if (process.platform !== "darwin") throw Error("系统配音需要 macOS");
+      const temp = await fs.promises.mkdtemp(path.join(dir, ".voice-"));
+      try {
+        const wav = path.join(temp, "preview.wav");
+        await run("/usr/bin/say", [
+          "-v", "Tingting", "-r", "205", "-o", wav, "--data-format=LEI16@24000",
+          "话说那天清晨，城门刚开，一位少年骑着白马进了城。",
+        ], { timeout: 10000 });
+        return await fs.promises.readFile(wav);
+      } finally {
+        await fs.promises.rm(temp, { recursive: true, force: true });
+      }
+    }
     if (action === "availableVoices")
       return Object.keys(localVoices).filter((id) => qwen?.available(id));
     if (action === "voiceAvailable") return Boolean(qwen?.available());
@@ -294,7 +311,7 @@ function createStudio({
             : await chooseSubtitle();
         if (file) {
           const points = await extract(file);
-          notify("正在用 xAI 编稿");
+          notify("正在用 AI 编稿");
           return await writer.generate(row, file, points);
         }
         return null;
@@ -354,13 +371,12 @@ function createStudio({
         return list();
       }
       let subtitle, narration;
-      let fromLibrary = false;
       if (action === "approve" && row.status === "candidate") {
         data = data || {};
         validateRights(data);
         let local;
         if (data.localId) {
-          fromLibrary = !(
+          const fromLibrary = !(
             picked &&
             picked.topic === row.id &&
             data.localId === picked.id
@@ -376,7 +392,7 @@ function createStudio({
         if (data.auto) {
           narration = voiceOptions(data.voice);
           writer.check();
-          if (!data.page && !fromLibrary) {
+          if (!data.page && !local) {
             subtitle = await chooseSubtitle();
             if (!subtitle) return list();
           }
@@ -469,20 +485,22 @@ function createStudio({
         validateRights(row);
         fs.renameSync(temp, preview);
         update(row, { status: "ready" });
-        if (action === "approve" && (data.page || fromLibrary) && data.auto) {
+        if (action === "approve" && (data.page || data.localId) && data.auto) {
           if (!fs.existsSync(sidecar) && recognize)
             notify("正在本地识别中文字幕，整集可能需要数分钟");
           subtitle = fs.existsSync(sidecar)
             ? sidecar
             : recognize
             ? await recognize(row.source, sidecar)
+            : data.localId
+            ? null
             : await chooseSubtitle();
           if (!subtitle)
             throw Error("视频已保存，未找到可用字幕。可在制作队列继续编稿");
         }
         if (subtitle) {
           const points = await extract(subtitle);
-          notify("正在用 xAI 编稿");
+          notify("正在用 AI 编稿");
           const script = await writer.generate(row, subtitle, points);
           update(row, { draftScript: script });
           validateRights(row);

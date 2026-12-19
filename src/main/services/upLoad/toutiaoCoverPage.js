@@ -1,93 +1,41 @@
 "use strict";
 
-import fs from "fs";
-import {
-  isToutiaoLowResCoverHint,
-  pageTextSuggestsLowToutiaoCover,
-  parseResolutionPair,
-} from "../../../shared/toutiaoCover.js";
-import { WAIT_SELECTOR_APPEAR_MS } from "./uploadTimeouts.js";
+import { isToutiaoLowResCoverHint } from "../../../shared/toutiaoCover.js";
 
-export async function readToutiaoCoverHintFromPage(page) {
-  try {
-    return await page.evaluate(() => {
-      const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
-      const chunks = [];
-      const selectors = [
-        ".form-item-poster",
-        ".video-form-item-control",
-        ".xigua-poster-editor",
-        ".byte-modal",
-        ".Dialog-container",
-        "body",
-      ];
-      for (const sel of selectors) {
-        document.querySelectorAll(sel).forEach((el) => {
-          const t = norm(el.textContent);
-          if (t && (t.includes("封面") || t.includes("618"))) chunks.push(t);
-        });
-      }
-      return chunks.join("\n");
-    });
-  } catch {
-    return "";
-  }
+async function hasCoverWarning(page, modalOnly) {
+  const texts = await page.evaluate((onlyModal) => {
+    const dialog = ".byte-modal, .Dialog-container, [role='dialog']";
+    const selectors = onlyModal
+      ? dialog
+      : dialog +
+        ", .form-item-poster, .video-form-item-control, .xigua-poster-editor, [role='alert'], .byte-message";
+    return Array.from(document.querySelectorAll(selectors))
+      .filter(
+        (el) =>
+          el.getClientRects().length &&
+          getComputedStyle(el).visibility === "visible" &&
+          !el.closest('[aria-hidden="true"]')
+      )
+      .map((el) => el.innerText || "");
+  }, modalOnly);
+  return texts.some(isToutiaoLowResCoverHint);
 }
 
-export async function isToutiaoLowResCoverModalVisible(page) {
-  try {
-    return await page.evaluate(() => {
-      const norm = (t) => String(t || "").replace(/\s+/g, "").trim();
-      const isLow = (raw) => {
-        if (!raw) return false;
-        if (raw.includes("上传更清晰的封面")) return true;
-        if (raw.includes("替换封面") && raw.includes("分辨率")) return true;
-        if (raw.includes("618") && raw.includes("1000")) return true;
-        const m = raw.match(/(\d{2,5})\s*[×x*]\s*(\d{2,5})/i);
-        if (m) {
-          const w = parseInt(m[1], 10);
-          const h = parseInt(m[2], 10);
-          if (w > 0 && h > 0 && (w < 618 || h < 1000)) return true;
-        }
-        return false;
-      };
-      const modals = document.querySelectorAll(
-        ".byte-modal, .Dialog-container, [role='dialog']"
-      );
-      for (const modal of modals) {
-        const rect = modal.getBoundingClientRect();
-        const style = window.getComputedStyle(modal);
-        if (
-          rect.width < 10 ||
-          rect.height < 10 ||
-          style.display === "none" ||
-          style.visibility === "hidden"
-        ) {
-          continue;
-        }
-        const text = norm(modal.textContent);
-        if (isLow(text)) return true;
-      }
-      return false;
-    });
-  } catch {
-    return false;
-  }
+export function isToutiaoLowResCoverModalVisible(page) {
+  return hasCoverWarning(page, true);
 }
 
-export async function pageNeedsToutiaoCoverUpscale(page) {
-  const text = await readToutiaoCoverHintFromPage(page);
-  if (isToutiaoLowResCoverHint(text) || pageTextSuggestsLowToutiaoCover(text)) {
-    return true;
-  }
-  const pair = parseResolutionPair(text);
-  return pair ? pair.width < 618 || pair.height < 1000 : false;
+export function pageNeedsToutiaoCoverUpscale(page) {
+  return hasCoverWarning(page, false);
 }
 
 async function clickButtonByTexts(page, texts, rootSelector) {
   return page.evaluate(
     ({ labels, rootSel }) => {
-      const norm = (t) => String(t || "").replace(/\s+/g, "").trim();
+      const norm = (t) =>
+        String(t || "")
+          .replace(/\s+/g, "")
+          .trim();
       const root = rootSel ? document.querySelector(rootSel) : document;
       const scope = root || document;
       const nodes = scope.querySelectorAll(
@@ -109,7 +57,11 @@ async function clickButtonByTexts(page, texts, rootSelector) {
 }
 
 export async function clickToutiaoReplaceCoverEntry(page) {
-  const modalFirst = await clickButtonByTexts(page, ["替换封面"], ".byte-modal");
+  const modalFirst = await clickButtonByTexts(
+    page,
+    ["替换封面"],
+    ".byte-modal"
+  );
   if (modalFirst?.ok) return modalFirst;
   return clickButtonByTexts(page, ["替换封面", "上传封面", "本地上传"], null);
 }
@@ -120,66 +72,32 @@ export async function uploadToutiaoCoverImage(page, filePath) {
     await page.waitForTimeout(800);
   }
 
-  const triggerSelectors = [
-    ".form-item-poster .fake-upload-trigger",
-    ".video-form-item-control .fake-upload-trigger",
-    ".xigua-poster-editor .fake-upload-trigger",
-    ".fake-upload-trigger",
-  ];
-  for (const sel of triggerSelectors) {
-    const handle = await page.$(sel);
-    if (!handle) continue;
-    await handle.evaluate((el) => el.click());
-    await handle.dispose();
-    await page.waitForTimeout(500);
-    break;
+  // 新版弹窗默认是「封面截取」，切换标签后才挂载图片 input。
+  await page.waitForSelector(".Dialog-container .m-poster-upgrade", {
+    visible: true,
+    timeout: 15000,
+  });
+  await page.evaluate(() => {
+    const editor = document.querySelector(
+      ".Dialog-container .m-poster-upgrade"
+    );
+    const tab = Array.from(editor.querySelectorAll("*")).find(
+      (el) => el.getClientRects().length && el.textContent.trim() === "本地上传"
+    );
+    tab?.click();
+  });
+  await page.waitForTimeout(500);
+  // 仅在封面编辑器内选择图片输入框。页面还有两个视频上传框。
+  const input = await page.waitForSelector(
+    '.Dialog-container .m-poster-upgrade input[type="file"]:not(:disabled):not([accept*="video"]):is([accept*="image"], [accept*=".jpg"], [accept*=".png"], [accept*=".jpeg"])',
+    { timeout: 15000 }
+  );
+  try {
+    await input.uploadFile(filePath);
+    return true;
+  } finally {
+    await input.dispose();
   }
-
-  const deadline = Date.now() + WAIT_SELECTOR_APPEAR_MS;
-  while (Date.now() < deadline) {
-    const inputs = await page.$$('input[type="file"]');
-    for (const input of inputs) {
-      try {
-        await input.uploadFile(filePath);
-        await input.dispose();
-        return true;
-      } catch (_) {
-        await input.dispose();
-      }
-    }
-    await page.waitForTimeout(400);
-  }
-  return false;
-}
-
-export async function captureToutiaoCoverPreviewToFile(page, outputPath, fsImpl = fs) {
-  const selectors = [
-    ".form-item-poster img",
-    ".xigua-poster-editor img",
-    ".cover-preview img",
-    ".video-form-item-control img",
-  ];
-  for (const sel of selectors) {
-    const handle = await page.$(sel);
-    if (!handle) continue;
-    const box = await handle.boundingBox();
-    await handle.dispose();
-    if (!box || box.width < 8 || box.height < 8) continue;
-    await page.screenshot({
-      path: outputPath,
-      type: "png",
-      clip: {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-      },
-    });
-    if (fsImpl.existsSync(outputPath) && fsImpl.statSync(outputPath).size > 0) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export async function confirmToutiaoCoverAfterUpload(page, clickReadyElement) {
@@ -214,7 +132,9 @@ export async function confirmToutiaoCoverAfterUpload(page, clickReadyElement) {
     );
   } catch (_) {
     await page.evaluate(() => {
-      const el = document.querySelector(".Dialog-container .footer .m-button.red");
+      const el = document.querySelector(
+        ".Dialog-container .footer .m-button.red"
+      );
       if (el) el.click();
     });
   }

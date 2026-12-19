@@ -6,18 +6,16 @@ import { app, session } from "electron";
 import ptConfig from "../config/ptConfig";
 import { evaluateLoginCookies } from "../../shared/loginState.js";
 import { buildAccountPartitionOf } from "../../shared/accountIdentity.js";
-import { probeSphSession } from "../services/sphAuthProbe.js";
-import { applyAccountProxyForTask } from "../services/proxyConfig.js";
+import { checkSphLoginState } from "../services/sphLoginState.js";
 import { getSphSessionId } from "../services/cliLogin/sphSessionUtil.js";
 import { recoverSphLoginBackup } from "../services/cliLogin/sphLoginBackup.js";
 import { replaceSphCookies } from "../services/sphCookieSession.js";
 import { resolveBusinessDataDir } from "../../shared/projectDataRoot.js";
-import { fileURLToPath } from "url";
 
 function getAccountsDir() {
   const dataDir = resolveBusinessDataDir({
     app,
-    moduleDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.."),
+    moduleDir: __dirname,
     argv1: process.argv[1],
     fs,
   });
@@ -74,29 +72,11 @@ async function probeLogin(account) {
     // 这里做一次保守恢复（仅当分区完全没有 sessionid 时才写入，绝不覆盖现存会话），
     // 让状态查询能反映真实可用的登录态，而不是「登录成功过却显示无 cookie」。
     if (account.pt === "视频号") {
-      // 与 GUI 登录/发布路径保持同一网络出口：本进程的 session 默认跟随系统代理，
-      // 而 GUI 内的分区被 applyAccountProxyToSession 设为 direct / 账号代理。
-      // 不对齐的话，探测会从另一个出口 IP 访问 auth_data，微信风控检测到同一
-      // sessionid 短时间内双 IP 使用，会把刚扫码成功的会话作废（300334），
-      // 表现为「登录成功后又要求登录」。代理配置非法时只告警，不阻断状态读取。
-      try {
-        await applyAccountProxyForTask({
-          partition,
-          phone: account.phone,
-          pt: account.pt,
-        });
-      } catch (proxyErr) {
-        console.warn(
-          `[accounts] ${partition} 应用账号代理失败，探测按当前网络出口继续:`,
-          proxyErr && proxyErr.message
-        );
-      }
       try {
         const message = await recoverSphLoginBackup({
           dir: sphLoginBackupDir(),
           partition,
           getSessionId: () => getSphSessionId(partition),
-          probe: () => probeSphSession(partition),
           restoreCookies: (cookies) => replaceSphCookies(ses, cookies),
           onlyIfNoSession: true,
         });
@@ -112,20 +92,9 @@ async function probeLogin(account) {
     const cookies = await ses.cookies.get({ url: probeUrl });
     // 与 GUI 侧 getCookie 共用同一套判定，避免两处规则漂移
     const verdict = evaluateLoginCookies(account.pt, cookies);
-    if (!verdict.loggedIn) return verdict;
-
-    // 视频号：cookie 存在不代表会话有效，额外做一次真实探测
-    if (account.pt === "视频号") {
-      const probed = await probeSphSession(partition);
-      if (probed.ok && probed.loggedIn === false) {
-        return {
-          loggedIn: false,
-          reason: probed.reason || "会话已失效",
-          expireMs: verdict.expireMs,
-        };
-      }
-    }
-    return verdict;
+    return account.pt === "视频号"
+      ? await checkSphLoginState(verdict, partition, account.phone)
+      : verdict;
   } catch (e) {
     return { loggedIn: false, reason: `查询失败: ${e.message || e}`, expireMs: null };
   }

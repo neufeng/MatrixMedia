@@ -60,6 +60,7 @@ function rank(s, category = '') {
     )
   const groups = new Map()
   for (const v of videos) {
+    if (v.platform === 'x') continue
     if (!groups.has(v.channel))
       groups.set(v.channel, {
         id: v.channel,
@@ -76,6 +77,17 @@ function rank(s, category = '') {
   const creators = [...groups.values()].sort(
     (a, b) => b.score / Math.sqrt(b.count) - a.score / Math.sqrt(a.count)
   )
+  if (!category && s.manualCreators) {
+    const pinned = []
+    for (const [id, name] of Object.entries(s.manualCreators)) {
+      if (s.only && !s.following.includes(id)) continue
+      pinned.push({ count: 0, views: 0, score: 0, ...groups.get(id), id, name })
+    }
+    return {
+      creators: [...pinned, ...creators.filter((c) => !s.manualCreators[c.id])],
+      videos,
+    }
+  }
   return { creators, videos }
 }
 module.exports = { presets, categoryFor, rank }

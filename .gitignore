@@ -154,3 +154,6 @@ __pycache__/
 
 # e2e 运行产物与测试视频
 /e2e/artifacts/
+
+# 本地配音素材与处理缓存
+/.voice-work/

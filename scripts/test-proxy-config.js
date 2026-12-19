@@ -78,7 +78,7 @@ const {
 (() => {
   const disabled = normalizeAccountProxy({ enabled: false, url: "" });
   assert.strictEqual(disabled.ok, true);
-  assert.strictEqual(disabled.value.enabled, false);
+  assert.deepStrictEqual(disabled.value.proxies, []);
 })();
 
 (() => {
@@ -92,7 +92,7 @@ const {
     url: "http://127.0.0.1:7890",
   });
   assert.strictEqual(enabled.ok, true);
-  assert.strictEqual(enabled.value.url, "http://127.0.0.1:7890");
+  assert.strictEqual(enabled.value.proxies[0].url, "http://127.0.0.1:7890");
 })();
 
 (() => {
@@ -108,7 +108,23 @@ const {
   assert.strictEqual(getAccountProxyDisplay({ enabled: false, url: "http://a:1" }), "");
 })();
 
-const { findAccountRecord } = require(proxyConfigBundle);
+const { findAccountRecord, applyAccountProxyForTask } = require(proxyConfigBundle);
 assert.strictEqual(typeof findAccountRecord, "function");
 
-console.log("test-proxy-config: all assertions passed");
+(async () => {
+  const modes = [];
+  const args = {
+    electronSession: { on() {}, async setProxy({ mode }) { modes.push(mode); } },
+    partition: "persist:测试视频号",
+    pt: "视频号",
+    proxyOverride: { enabled: true, url: "" },
+  };
+  await assert.rejects(applyAccountProxyForTask(args), /视频号代理配置无效/);
+  assert.deepStrictEqual(modes, []);
+  await applyAccountProxyForTask({ ...args, proxyOverride: null });
+  assert.deepStrictEqual(modes, ["direct"]);
+  console.log("test-proxy-config: all assertions passed");
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

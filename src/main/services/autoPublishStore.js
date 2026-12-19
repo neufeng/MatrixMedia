@@ -235,6 +235,7 @@ export function createAutoPublishStore({ filePath, fileSystem = fs, now = () => 
         contentPreview: previewContent(entry.contentPreview || "", 200),
         anchor: entry.anchor || "",
         sourceUrl: entry.sourceUrl || "",
+        ...(Array.isArray(entry.newsSources) ? { newsSources: entry.newsSources.slice(0, 3) } : {}),
         eventDate: entry.eventDate || "",
         imagePath: entry.imagePath ? path.basename(String(entry.imagePath)) : "",
         dryRun: entry.dryRun === true,

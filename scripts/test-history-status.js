@@ -36,6 +36,8 @@ buildSync({
 });
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mm-history-status-"));
+const oldDataDir = process.env.MATRIXMEDIA_DATA_DIR;
+process.env.MATRIXMEDIA_DATA_DIR = path.join(tmp, "data");
 const origLoad = Module._load;
 Module._load = function (request, ...rest) {
   if (request === "electron") return { app: { getPath: () => tmp } };
@@ -60,7 +62,7 @@ function run(argv) {
 }
 
 try {
-  const dir = path.join(tmp, "MatrixMedia/data/pushData");
+  const dir = path.join(process.env.MATRIXMEDIA_DATA_DIR, "pushData");
   fs.mkdirSync(dir, { recursive: true });
   const today = new Date();
   const pad = (n) => String(n).padStart(2, "0");
@@ -101,6 +103,8 @@ try {
   assert.strictEqual(normalizeStatus({}), "publishing");
 } finally {
   Module._load = origLoad;
+  if (oldDataDir === undefined) delete process.env.MATRIXMEDIA_DATA_DIR;
+  else process.env.MATRIXMEDIA_DATA_DIR = oldDataDir;
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 

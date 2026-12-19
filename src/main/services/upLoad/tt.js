@@ -15,10 +15,7 @@ import {
 } from "./uploadTimeouts.js";
 import ttPublishMode from "./ttPublishMode.js";
 import { prepareToutiaoCoverFile } from "./toutiaoCoverPrepare.js";
-import fs from "fs";
-import os from "os";
 import {
-  captureToutiaoCoverPreviewToFile,
   confirmToutiaoCoverAfterUpload,
   isToutiaoLowResCoverModalVisible,
   pageNeedsToutiaoCoverUpscale,
@@ -644,51 +641,32 @@ async function waitForToutiaoUploadProgressComplete(page) {
   throw err;
 }
 
-async function ensureToutiaoCoverMeetsMinimum(page, data, clickReadyElementFn) {
-  const needsFix =
-    (await pageNeedsToutiaoCoverUpscale(page)) ||
-    (await isToutiaoLowResCoverModalVisible(page));
-  if (!needsFix) {
-    console.log("[tt] 封面分辨率已满足要求，跳过替换");
-    return;
-  }
-  console.log("[tt] 检测到封面分辨率不足，准备上传合规封面");
-  const customCover =
-    (data.data && data.data.coverPath) || data.coverPath || "";
-  let prepared = await prepareToutiaoCoverFile({
+async function uploadPreparedCover(page, data) {
+  const prepared = await prepareToutiaoCoverFile({
     videoPath: data.filePath,
-    coverPath: customCover,
+    coverPath: data.data?.coverPath || data.coverPath || "",
   });
-  if (!prepared || !prepared.path) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-tt-cover-page-"));
-    const previewPath = path.join(tmpDir, "preview.png");
-    const captured = await captureToutiaoCoverPreviewToFile(page, previewPath);
-    if (captured) {
-      prepared = await prepareToutiaoCoverFile({
-        coverPath: previewPath,
-        tempDir: tmpDir,
-      });
-    } else {
-      try {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-      } catch (_) {}
-    }
-  }
-  if (!prepared || !prepared.path) {
-    console.warn("[tt] 无法生成合规封面文件，仍尝试继续发布");
-    return;
-  }
+  if (!prepared?.path) throw new Error("无法生成高清封面，请检查图片或视频文件");
   try {
-    const uploaded = await uploadToutiaoCoverImage(page, prepared.path);
-    if (!uploaded) {
-      console.warn("[tt] 头条封面上传 input 未找到");
-      return;
-    }
-    await confirmToutiaoCoverAfterUpload(page, clickReadyElementFn);
-    console.log("[tt] 已上传并确认合规封面");
+    if (!(await uploadToutiaoCoverImage(page, prepared.path)))
+      throw new Error("未找到头条封面图片上传入口");
+    await confirmToutiaoCoverAfterUpload(page, clickReadyElement);
+    await page.waitForSelector(getToutiaoPosterDialogSelector(), {
+      hidden: true, timeout: WAIT_SELECTOR_APPEAR_MS,
+    });
+    if (await pageNeedsToutiaoCoverUpscale(page))
+      throw new Error("替换后头条仍提示封面分辨率不足，请更换高清封面");
+    console.log("[tt] 高清封面上传完成，未检测到分辨率警告");
   } finally {
     prepared.cleanup?.();
   }
+}
+
+async function ensureToutiaoCoverMeetsMinimum(page, data) {
+  if (!(await pageNeedsToutiaoCoverUpscale(page))) return;
+  if (!(await isToutiaoLowResCoverModalVisible(page)))
+    await openToutiaoCoverDialog(page);
+  await uploadPreparedCover(page, data);
 }
 
 async function openToutiaoCoverDialog(page) {
@@ -805,13 +783,18 @@ export default async function (page, data, window, event) {
     await openToutiaoCoverDialog(page);
     console.log("封面弹窗已打开");
     publishStage = "调整封面";
-    await setToutiaoCover(page, hasTagSelector, (stage) => {
-      publishStage = stage;
-    });
+    if (data.data?.coverPath || data.coverPath) {
+      publishStage = "上传自定义封面";
+      await uploadPreparedCover(page, data);
+    } else {
+      await setToutiaoCover(page, hasTagSelector, (stage) => {
+        publishStage = stage;
+      });
+    }
     await page.waitForTimeout(1000);
 
     publishStage = "校验封面分辨率";
-    await ensureToutiaoCoverMeetsMinimum(page, data, clickReadyElement);
+    await ensureToutiaoCoverMeetsMinimum(page, data);
 
     publishStage = "等待发布按钮";
     console.log("[tt] 封面流程后开始等待发布页脚按钮");
@@ -825,7 +808,9 @@ export default async function (page, data, window, event) {
       requestedDraft: isDraftMode,
       hasTagSelector,
     });
-    // 草稿：竖屏无标签时不支持保存草稿，直接走发布。
+    // 草稿验证时禁止因缺少草稿入口误发测试视频。
+    if (process.env.MM_TT_DRAFT_ONLY === "1" && !shouldSaveDraft)
+      throw new Error("未确认头条草稿入口，已停止测试");
     await page.waitForTimeout(1000);
     const urlBefore = readPageUrl(page);
     if (shouldSaveDraft) {
@@ -837,7 +822,7 @@ export default async function (page, data, window, event) {
       await clickToutiaoFooterAction(page, { draft: false });
       if (await isToutiaoLowResCoverModalVisible(page)) {
         publishStage = "处理低分辨率封面弹窗";
-        await ensureToutiaoCoverMeetsMinimum(page, data, clickReadyElement);
+        await ensureToutiaoCoverMeetsMinimum(page, data);
         await clickToutiaoFooterAction(page, { draft: false });
       }
     }

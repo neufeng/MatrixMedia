@@ -47,7 +47,7 @@ function captionParts(text) {
   parts.push(chars.join(""));
   return parts;
 }
-function subtitles(text, frames, cover = false) {
+function subtitles(text, frames, cover = false, portrait = false) {
   const parts = cover
     ? [
         text
@@ -70,14 +70,14 @@ function subtitles(text, frames, cover = false) {
     .join("\n");
   return `[Script Info]
 ScriptType: v4.00+
-PlayResX: 1920
-PlayResY: 1080
+PlayResX: ${portrait ? 1080 : 1920}
+PlayResY: ${portrait ? 1920 : 1080}
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Main,Heiti SC,${
-    cover ? 84 : 46
+    cover ? 84 : portrait ? 44 : 46
   },&H00FFFFFF,&H00FFFFFF,&H00111111,&H00000000,-1,0,0,0,100,100,0,0,1,2,1,2,80,80,${
-    cover ? 110 : 42
+    cover ? 110 : portrait ? 275 : 42
   },1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -308,4 +308,4 @@ async function render({
     fs.rmSync(cwd, { recursive: true, force: true });
   }
 }
-module.exports = { render, parseScript, captionParts };
+module.exports = { render, parseScript, captionParts, subtitles, speak };

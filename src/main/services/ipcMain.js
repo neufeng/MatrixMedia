@@ -26,10 +26,11 @@ import { registerAiContentIpc } from "./aiContentIpc.js";
 import { createAiKeyStore } from "./aiKeyStore.js";
 import { registerAutoPublishIpc } from "./autoPublishIpc.js";
 import { createAutoPublishStore } from "./autoPublishStore.js";
-import { createXaiKeyStore } from "./xaiKeyStore.js";
-import { testXaiConnection, xaiChatCompletion } from "./xaiClient.js";
+import { xaiChatCompletion, xaiGenerateImage, saveXaiImageToDir } from "./xaiClient.js";
 import { registerDataStatsIpc } from "./dataStats/index.js";
 import { runSphChromeLogin } from "./cliLogin/sphChromeLogin.js";
+import { watchSphLoginWindow } from "./sphLoginWindow.js";
+import { probeSphSession } from "./sphAuthProbe.js";
 import { prepareSphAccountLoginSession } from "./sphLoginSession.js";
 import {
   closeOtherAccountLoginWindows,
@@ -66,11 +67,12 @@ export default {
       return "";
     });
 
-    const xaiKeyStore = createXaiKeyStore({
-      filePath: path.join(electronApp.getPath("userData"), "xai-settings.json"),
+    const aiStore = createAiKeyStore({
+      filePath: path.join(electronApp.getPath("userData"), "ai-settings.json"),
       safeStorage,
     });
-    let studio;
+    const automationStore = { resolve: () => aiStore.resolveAutomation() };
+    let studio, shortDrama;
     ipcMain.handle("drama:studio", (event, request) => {
       if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
           !isInternalAppUrl(event.senderFrame.url, {
@@ -86,20 +88,34 @@ export default {
         const local = path.join(tools, "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
         const ffmpeg = process.env.FFMPEG_PATH || (fs.existsSync(local) ? local : "ffmpeg");
         const { localVoice, resolveVoiceHome } = require("./dramaVoice");
+        const qwen = localVoice(
+          resolveVoiceHome(tools),
+          electronApp.isPackaged
+            ? path.join(process.resourcesPath, "drama", "narrate.py")
+            : path.resolve(tools, "../scripts/drama/narrate.py")
+        );
+        shortDrama = require("./shortDrama").createShortDrama({
+          dir: path.join(root, "short-drama"), qwen, ffmpeg, aiStore,
+          chat: xaiChatCompletion, image: xaiGenerateImage, saveImage: saveXaiImageToDir,
+          choose: async (music) => {
+            const result = await dialog.showOpenDialog({
+              properties: ["openFile"],
+              filters: [music ? { name: "背景音乐", extensions: ["mp3", "wav", "m4a", "aac"] }
+                : { name: "分镜图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+            });
+            return result.filePaths[0];
+          },
+          open: file => shell.openPath(file),
+        });
         studio = require("./dramaCommentary").createStudio({
-          qwen: localVoice(
-            resolveVoiceHome(tools),
-            electronApp.isPackaged
-              ? path.join(process.resourcesPath, "drama", "narrate.py")
-              : path.resolve(tools, "../scripts/drama/narrate.py")
-          ),
+          qwen,
           recognize: process.platform === "darwin" ? (source, dest) =>
             require("./dramaOcr").recognize(source, dest, ffmpeg, electronApp.isPackaged
               ? path.join(process.resourcesPath, "drama", "recognize.swift")
               : path.resolve(tools, "../scripts/drama/recognize.swift")) : null,
           sources: require("./dramaSources").createSources(path.join(tools, "bin"), ffmpeg),
           dir: path.join(root, "drama-commentary"),
-          writer: require("./dramaScript").createWriter(xaiKeyStore, xaiChatCompletion),
+          writer: require("./dramaScript").createWriter(automationStore, xaiChatCompletion),
           ffmpeg,
           open: file => shell.openPath(file),
           chooseSubtitle: async () => {
@@ -118,6 +134,11 @@ export default {
             });
             return result.filePaths[0];
           },
+        });
+      }
+      if (request.action === "shortDrama") {
+        return shortDrama(request.data, (stage) => {
+          if (!event.sender.isDestroyed()) event.sender.send("short-drama:progress", stage);
         });
       }
       return studio(request, (stage) => {
@@ -155,10 +176,7 @@ export default {
 
     // AI 生成标题 / 正文 / 标签：Key 加密存在 userData，请求只在主进程发出
     registerAiContentIpc(ipcMain, {
-      store: createAiKeyStore({
-        filePath: path.join(electronApp.getPath("userData"), "ai-settings.json"),
-        safeStorage,
-      }),
+      store: aiStore,
     });
 
     const autoPublishStore = createAutoPublishStore({
@@ -166,9 +184,8 @@ export default {
     });
     registerAutoPublishIpc(ipcMain, {
       store: autoPublishStore,
-      xaiStore: xaiKeyStore,
+      xaiStore: automationStore,
       app: electronApp,
-      testXai: testXaiConnection,
     });
 
     // 检查更新：只做「是否有新版本」的检测并返回版本信息，
@@ -274,6 +291,7 @@ export default {
       if (existingWin) {
         try {
           if (refreshedSession) await existingWin.loadURL(url);
+          else if (existingWin._mmCheckSphLogin) existingWin._mmCheckSphLogin();
           if (existingWin.isMinimized()) existingWin.restore();
           existingWin.focus();
         } catch (_) {
@@ -296,6 +314,7 @@ export default {
         },
       });
       registerAccountLoginWindow(win, partition);
+      if (args.pt === "视频号") watchSphLoginWindow(win, partition, probeSphSession);
 
       // 跟视频管理的发布窗口保持一致：强制设置 UA 为 ptConfig[平台].useragent，
       // 不要让站点看到 Electron/x.x.x 字样；扫码登录时种下的 cookie 自然就是

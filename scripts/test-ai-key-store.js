@@ -26,7 +26,7 @@ const store = createAiKeyStore({ filePath, safeStorage: fakeSafeStorage });
 const KEY1 = "sk-deepseek-SECRET-1111";
 const KEY2 = "sk-qwen-SECRET-2222";
 
-assert.deepStrictEqual(store.list(), { providers: [], defaultId: "", secureStorage: true });
+assert.deepStrictEqual(store.list(), { providers: [], defaultId: "", automationId: "", secureStorage: true });
 assert.throws(() => store.resolve(), /还没有配置 AI 接口/);
 assert.throws(() => store.save({ name: "A", baseURL: "https://a.com/v1", model: "m" }), /请填写 API Key/);
 
@@ -95,3 +95,37 @@ assert.strictEqual(fs.readFileSync(broken, "utf8"), "{oops");
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("test-ai-key-store: 全部断言通过");
+
+const sharedPath = path.join(dir, "migration", "ai-settings.json");
+const shared = createAiKeyStore({ filePath: sharedPath, safeStorage: fakeSafeStorage });
+const text = shared.save({ name: "文案", model: "text", baseURL: "https://example.org/v1", apiKey: KEY1 });
+assert.strictEqual(shared.resolveAutomation().apiKey, KEY1);
+fs.writeFileSync(path.join(path.dirname(sharedPath), "xai-settings.json"), JSON.stringify({
+  key: { enc: "safeStorage", data: fakeSafeStorage.encryptString(KEY2).toString("base64") },
+  chatModel: "legacy", imageModel: "picture",
+}));
+const migrated = shared.list();
+assert.strictEqual(migrated.providers.length, 2);
+assert.ok(!JSON.stringify(migrated).includes(KEY2));
+assert.strictEqual(shared.resolve().apiKey, KEY1);
+assert.strictEqual(shared.resolveAutomation().apiKey, KEY2);
+assert.strictEqual(shared.resolveAutomation().imageModel, "picture");
+assert.throws(() => shared.remove(migrated.automationId), /先切换/);
+shared.setAutomation("");
+assert.strictEqual(shared.resolveAutomation().chatModel, "text");
+shared.save({ ...text, model: "updated", imageModel: "new-image" });
+assert.strictEqual(shared.resolveAutomation().chatModel, "updated");
+assert.strictEqual(shared.resolveAutomation().imageModel, "new-image");
+shared.remove(migrated.automationId);
+assert.strictEqual(shared.list().providers.length, 1);
+
+const oldPath = path.join(dir, "grok", "ai-settings.json");
+fs.mkdirSync(path.dirname(oldPath));
+fs.writeFileSync(oldPath, JSON.stringify({ defaultId: "old", providers: [
+  { id: "old", baseURL: "https://api.x.ai/v1", model: "grok-4-fast" },
+  { id: "custom", baseURL: "https://example.org/v1", model: "grok-4-fast" },
+  { id: "stable", baseURL: "https://api.x.ai/v1", model: "grok-4.7" },
+] }));
+const grok = createAiKeyStore({ filePath: oldPath });
+assert.deepStrictEqual(grok.list().providers.map(p => p.model), ["grok-4.7-latest", "grok-4-fast", "grok-4.7"]);
+assert.strictEqual(JSON.parse(fs.readFileSync(oldPath)).providers[0].model, "grok-4.7-latest");

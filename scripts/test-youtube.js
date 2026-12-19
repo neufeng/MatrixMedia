@@ -341,3 +341,65 @@ test('方向内优先相关标题，全部候选仍按播放量排列', () => {
   assert.equal(rank(s, '创意物品').videos[0].channel, 'B')
   assert.equal(rank(s, '创意物品').creators[0].id, 'B')
 })
+
+test('主页置顶、空频道关注、链接下载及重复请求', async (t) => {
+  const root = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'yt-links-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const { createRadar } = require('../src/main/services/youtubeRadar')
+  let calls = 0
+  const radar = createRadar(root, null, async (args) => {
+    calls++
+    if (args.includes('--flat-playlist')) {
+      assert.equal(args.at(-1), 'https://www.youtube.com/@demo')
+      return JSON.stringify({ channel_id: channel, channel: 'Demo' })
+    }
+    assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=' + rows[0].id)
+    if (args.includes('-o')) return fs.writeFileSync(args[args.indexOf('-o') + 1], 'video')
+    return JSON.stringify({ ...rows[0], duration: 900, channel: 'Demo' })
+  })
+  const add = { action: 'addCreator', url: 'https://www.youtube.com/@demo/shorts?si=abc' }
+  const get = { action: 'downloadLink', url: 'https://youtu.be/' + rows[0].id + '?si=abc' }
+  await assert.rejects(radar.execute({ ...get, url: 'https://youtube.com.example/watch?v=' + rows[0].id }))
+  await assert.rejects(radar.execute({ ...add, url: get.url }))
+  assert.equal(calls, 0)
+  await radar.execute(add)
+  const result = await radar.execute(add)
+  assert.equal(result.creators.length, 1)
+  assert.equal(result.creators[0].count, 0)
+  assert.deepEqual(result.following, [])
+  assert.deepEqual((await radar.execute({ action: 'follow', id: channel })).following, [channel])
+  await radar.execute({ action: 'save', topics: '', only: true, limit: 1 })
+  const saved = await radar.execute(get)
+  assert.equal(saved.videos[0].available, true)
+  assert.equal(saved.creators.length, 1)
+  assert.equal(saved.creators[0].count, 1)
+  assert.equal(saved.used, 1)
+  for (const prefix of ['https://youtube.com/shorts/', 'https://m.youtube.com/watch?v=']) {
+    assert.equal((await radar.execute({ ...get, url: prefix + rows[0].id })).filePath, saved.filePath)
+  }
+  await assert.rejects(radar.execute({ ...get, url: 'https://youtu.be/' + rows[1].id }), /上限/)
+  assert.equal(calls, 4)
+})
+
+test('X 帖子去除分享参数、跨域名去重、独立于 YouTube 博主', async (t) => {
+  const root = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'x-links-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const { createRadar } = require('../src/main/services/youtubeRadar')
+  const post = '2131773556815999483'
+  let calls = 0
+  const radar = createRadar(root, null, async (args) => {
+    calls++
+    assert.equal(args.at(-1), 'https://x.com/i/status/' + post)
+    assert.ok(args.includes('--playlist-items'))
+    if (args.includes('-o')) return fs.writeFileSync(args[args.indexOf('-o') + 1], 'video')
+    return JSON.stringify({ entries: [{ id: '123', uploader: 'Demo', formats: [{}] }] })
+  })
+  const get = url => radar.execute({ action: 'downloadLink', url })
+  await assert.rejects(get('https://x.com.example/demo/status/' + post))
+  await assert.rejects(get('https://x.com/demo'))
+  const result = await get('https://x.com/demo/status/' + post + '?s=20')
+  assert.equal(result.videos[0].available, true)
+  assert.equal(result.creators.length, 0)
+  assert.equal((await get('https://twitter.com/demo/status/' + post)).filePath, result.filePath)
+  assert.equal(calls, 2)
+})

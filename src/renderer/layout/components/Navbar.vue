@@ -9,6 +9,7 @@
       >
         <el-menu-item index="/data-stats">账号数据</el-menu-item>
         <el-menu-item index="/video-manager">视频管理</el-menu-item>
+        <el-menu-item index="/shortDrama">AI 短剧</el-menu-item>
         <el-menu-item index="/dramaCommentary">热剧解说</el-menu-item>
         <el-menu-item index="/overseas">海外选片</el-menu-item>
         <el-menu-item index="/auto-publish">AI 定时发帖</el-menu-item>
@@ -373,6 +374,7 @@ export default {
     background-color: transparent;
 
     ::v-deep .el-menu-item {
+      padding: 0 clamp(8px, 1vw, 18px);
       height: $shellHeaderHeight;
       line-height: $shellHeaderHeight;
       color: $menuText;

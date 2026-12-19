@@ -32,7 +32,7 @@ import { isCliMode, runCliMain } from "./cli";
 import { startScheduledPublishScheduler } from "./services/scheduledPublish";
 import { startAutoPublishScheduler } from "./services/autoPublishScheduler";
 import { createAutoPublishStore } from "./services/autoPublishStore";
-import { createXaiKeyStore } from "./services/xaiKeyStore";
+import { createAiKeyStore } from "./services/aiKeyStore";
 import {
   installMainProcessLogFile,
   getMainProcessLogDir,
@@ -234,14 +234,15 @@ startApplication();
 function onAppReady() {
   startScheduledPublishScheduler();
   const { safeStorage } = electron;
+  const aiStore = createAiKeyStore({
+    filePath: path.join(app.getPath("userData"), "ai-settings.json"),
+    safeStorage,
+  });
   startAutoPublishScheduler({
     store: createAutoPublishStore({
       filePath: path.join(app.getPath("userData"), "auto-publish-tasks.json"),
     }),
-    xaiStore: createXaiKeyStore({
-      filePath: path.join(app.getPath("userData"), "xai-settings.json"),
-      safeStorage,
-    }),
+    xaiStore: { resolve: () => aiStore.resolveAutomation() },
     app,
   });
   initWindow((win) => {

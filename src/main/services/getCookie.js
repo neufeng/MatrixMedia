@@ -3,7 +3,7 @@ import { spawn } from "child_process";
 import path from "path";
 import fs from "fs";
 import { evaluateLoginCookies } from "../../shared/loginState.js";
-import { probeSphSession } from "./sphAuthProbe.js";
+import { checkSphLoginState } from "./sphLoginState.js";
 
 /**
  * 登录态读取（GUI 徽标 / accountLoginFlag 的数据源）。
@@ -64,14 +64,14 @@ function spawnAccountsCliJson(outFile) {
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      // 子进程 stderr 还可能包含账号、代理等信息，只转发固定格式的鉴权摘要。
+      for (const line of errText.split(/\r?\n/)) {
+        if (/^\[sph-auth\] (cookie-unavailable|route-unavailable|(direct|proxy) (valid|invalid|unknown) (-|\d+))$/.test(line)) {
+          console.log(line);
+        }
+      }
       if (code !== 0) {
-        reject(
-          new Error(
-            `cli accounts 退出码 ${code}${
-              errText ? "：" + String(errText).slice(0, 200) : ""
-            }`
-          )
-        );
+        reject(new Error(`cli accounts 退出码 ${code}`));
         return;
       }
       try {
@@ -174,25 +174,10 @@ export default function () {
 
       // 统一登录判定：除了 cookie 存在，还要排除「已过期但仍留在 jar 里」的凭据，
       // 否则 cookie 被服务端提前失效后界面仍显示已登录，用户发布时才失败。
-      const verdict = evaluateLoginCookies(args.pt, cookies);
-
-      // 视频号额外做一次真实探测：sessionid 不按时间过期，服务端可随时作废，
-      // 此时 cookie 仍在、expires 也没到，只看 cookie 必然误判为已登录。
-      if (verdict.loggedIn && args.pt === "视频号") {
-        const probed = await probeSphSession(args.partition);
-        if (probed.ok && probed.loggedIn === false) {
-          console.log(
-            `[getCookie] 视频号真实探测判定未登录: ${probed.reason}`
-          );
-          verdict.loggedIn = false;
-          verdict.reason = probed.reason || "会话已失效";
-        } else if (!probed.ok) {
-          // 网络异常 / 未知错误码：保留 cookie 判定结果，避免断网误判
-          console.log(
-            `[getCookie] 视频号真实探测未得出结论，沿用 cookie 判定: ${probed.reason}`
-          );
-        }
-      }
+      const local = evaluateLoginCookies(args.pt, cookies);
+      const verdict = args.pt === "视频号"
+        ? await checkSphLoginState(local, args.partition)
+        : local;
 
       if (verdict.loggedIn) {
         const expMs =

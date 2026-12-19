@@ -52,6 +52,11 @@ const cliSource = fs.readFileSync(
   "utf8"
 );
 
+// 视频管理选择“转载”也已填写过文案，仅海外选片转发到视频号需要补填。
+assert.match(
+  localPublishSource,
+  /needsSphTitle\(\)\s*\{[^}]*return this\.forwarding && this\.checkedPlatformNodes\.some\(this\.isVideohaoPlatform\);\s*\}/
+);
 assert.ok(localPublishSource.includes('label="视频简介"'));
 assert.ok(localPublishSource.includes('v-model="form.description"'));
 assert.ok(localPublishSource.includes('label="视频号短标题"'));

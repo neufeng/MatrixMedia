@@ -20,11 +20,8 @@ function cues(srt) {
 }
 function createWriter(store, chat) {
   function resolve() {
-    if (!store) throw Error("请先配置 xAI API Key");
-    const provider = store.resolve();
-    if (provider.baseURL !== "https://api.x.ai/v1")
-      throw Error("热剧解说仅支持官方 xAI 地址 https://api.x.ai/v1");
-    return provider;
+    if (!store) throw Error("请先配置 AI API Key");
+    return store.resolve();
   }
   return {
     check() {
@@ -93,7 +90,7 @@ function decode(text, rows, highlights) {
         .replace(/\s*`{3}$/, "")
     ).lines;
   } catch {
-    throw Error("xAI 返回的解说稿不是有效 JSON，请重试或手动编稿");
+    throw Error("AI 返回的解说稿不是有效 JSON，请重试或手动编稿");
   }
   const starts = new Set(
     highlights ? highlights.map((x) => x.start) : rows.map(([start]) => start)

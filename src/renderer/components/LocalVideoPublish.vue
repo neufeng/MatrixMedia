@@ -161,7 +161,7 @@
             }}</span>
           </div>
           <p class="bt2-tip">
-            选填。设置后抖音 / 快手 / 视频号会使用自定义封面（竖图 3:4
+            选填。头条横版建议至少 1920×1080，较小图片会等比放大。抖音 / 快手 / 视频号会使用自定义封面（竖图 3:4
             最佳；视频号仅支持 jpg/png），不选则由平台自动截取视频帧。
           </p>
         </el-form-item>
@@ -879,10 +879,8 @@ export default {
       },
     },
     needsSphTitle() {
-      return this.checkedPlatformNodes.some((node) =>
-        this.isVideohaoPlatform(node) && (this.forwarding ||
-          this.getPlatformStatement(node.id) === CREATIVE_STATEMENT_VALUES.REPOST)
-      );
+      // 只有海外选片转发会跳过首步表单，手动选择转载仍沿用已填内容。
+      return this.forwarding && this.checkedPlatformNodes.some(this.isVideohaoPlatform);
     },
     attrsHasSph() {
       return this.checkedPlatformNodes.some((node) =>

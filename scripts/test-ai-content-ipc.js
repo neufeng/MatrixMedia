@@ -100,6 +100,13 @@ async function main() {
   res = await callLogged("ai:generate", { kind: "title", context: ctx, providerId: "no-such-id" });
   assert.strictEqual(res.ok, false);
   assert.ok(/不存在/.test(res.message));
+  assert.strictEqual((await callLogged("ai:set-automation-provider", id2)).automationId, id2);
+  assert.strictEqual((await callLogged("ai:set-automation-provider", "missing")).ok, false);
+  assert.strictEqual((await callLogged("ai:set-automation-provider", "")).automationId, "");
+  for (const channel of ["ai:test-provider", "ai:save-provider"]) {
+    const blocked = await callLogged(channel, { id, name: "Mock", baseURL: "https://example.org/v1", model: "mock" });
+    assert.match(blocked.message, /重新填写/);
+  }
   await callLogged("ai:delete-provider", id2);
 
   // 取消：慢请求进行中调用 ai:cancel-generate，生成立即以 canceled 结束

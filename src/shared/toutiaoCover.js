@@ -1,6 +1,6 @@
 "use strict";
 
-/** 头条竖屏封面最低像素要求（平台弹窗文案：不低于 618×1000） */
+/** 头条竖屏封面建议尺寸（平台弹窗文案：不低于 618×1000） */
 export const TT_COVER_MIN_WIDTH = 618;
 export const TT_COVER_MIN_HEIGHT = 1000;
 export const TT_COVER_MAX_BYTES = 20 * 1024 * 1024;
@@ -43,22 +43,34 @@ export function scaleToMeetMinimum(
   };
 }
 
-export function isToutiaoLowResCoverHint(text) {
-  const raw = String(text || "");
-  if (!raw) return false;
-  if (raw.includes("上传更清晰的封面")) return true;
-  if (raw.includes("替换封面") && raw.includes("分辨率")) return true;
-  if (raw.includes("618") && raw.includes("1000")) return true;
-  const pair = parseResolutionPair(raw);
-  if (pair && !meetsToutiaoCoverMinSize(pair.width, pair.height)) return true;
-  return false;
+// 横版没有统一的公开硬门槛。只在生成文件时采用高清目标。
+export function toutiaoCoverTarget(width, height) {
+  return width >= height
+    ? scaleToMeetMinimum(width, height, 1920, 1080)
+    : scaleToMeetMinimum(width, height, 1080, 1920);
 }
 
-/** 页面上「当前封面分辨率为 …」类提示 */
-export function pageTextSuggestsLowToutiaoCover(bodyText) {
-  const text = String(bodyText || "");
-  if (!text.includes("封面") || !text.includes("分辨率")) return false;
-  if (text.includes("618") || text.includes("1000")) return true;
-  const pair = parseResolutionPair(text);
-  return pair ? !meetsToutiaoCoverMinSize(pair.width, pair.height) : false;
+export function isToutiaoLowResCoverHint(text) {
+  const raw = String(text || "").replace(/\s+/g, "");
+  if (
+    /上传更清晰的封面|封面(?:图片|图)?(?:的)?(?:分辨率|尺寸|清晰度)(?:过低|较低|太低|不足|太小|不达标|不符合)/.test(
+      raw
+    )
+  )
+    return true;
+  // 仅解析当前值，避免把帮助文字、视频分辨率或建议值当作封面实测值。
+  const current = raw.match(
+    /(?:当前|所选|上传的)?封面(?:图片|图)?(?:的)?(?:分辨率|尺寸)(?:为|是)?[:：]?(\d{2,5}[×x*]\d{2,5})/i
+  );
+  if (!current) return false;
+  const { width, height } = parseResolutionPair(current[1]);
+  const hint = raw.match(
+    /(?:不低于|至少|最低为?|不小于|>=|≥)[:：]?(\d{2,5}[×x*]\d{2,5})/i
+  );
+  const min = hint && parseResolutionPair(hint[1]);
+  if (min && width >= height === min.width >= min.height)
+    return !meetsToutiaoCoverMinSize(width, height, min.width, min.height);
+  return width < height && !meetsToutiaoCoverMinSize(width, height);
 }
+
+export const pageTextSuggestsLowToutiaoCover = isToutiaoLowResCoverHint;

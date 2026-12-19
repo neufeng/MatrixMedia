@@ -26,7 +26,7 @@
       >
     </div>
 
-    <!-- Tab: AI 设置（API Key 管理，供发布页 AI 生成标题/正文/标签使用） -->
+    <!-- Tab: AI 设置（发布文案、热剧解说与定时发帖） -->
     <div v-if="activeTab === 'ai'">
       <ai-settings-card />
     </div>

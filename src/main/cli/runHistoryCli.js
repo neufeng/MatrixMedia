@@ -4,12 +4,11 @@ import path from "path";
 import fs from "fs";
 import { app } from "electron";
 import { resolveBusinessDataDir } from "../../shared/projectDataRoot.js";
-import { fileURLToPath } from "url";
 
 function getPushDataDir() {
   const dataDir = resolveBusinessDataDir({
     app,
-    moduleDir: path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.."),
+    moduleDir: __dirname,
     argv1: process.argv[1],
     fs,
   });

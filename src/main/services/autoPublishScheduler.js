@@ -6,7 +6,7 @@ import {
   isStrictTrue,
   isSlotBeyondGrace,
 } from "../../shared/autoPublishTask.js";
-import { runAutoPublishTask, ensureAssetsDir } from "./autoPublishEngine.js";
+import { runAutoPublishTask, getAssetsDir } from "./autoPublishEngine.js";
 
 const TICK_MS = 30 * 1000;
 const PUBLISH_TIMEOUT_MS = 20 * 60 * 1000;
@@ -67,8 +67,7 @@ async function executeOne(task, { scheduled = false } = {}) {
   });
 
   try {
-    const xai = deps.xaiStore.resolve();
-    const assetsDir = ensureAssetsDir(deps.app);
+    const assetsDir = execTask.localNews === true ? null : getAssetsDir(deps.app);
     const recent = deps.store.list().runs.filter(r =>
       r.taskId === execTask.id && r.contentPreview &&
       (r.status === "success" || r.status === "needs_attention") &&
@@ -76,7 +75,7 @@ async function executeOne(task, { scheduled = false } = {}) {
     ).slice(0, 8);
     const result = await runAutoPublishTask({
       task: execTask,
-      xaiProvider: xai,
+      resolveProvider: () => deps.xaiStore.resolve(),
       assetsDir,
       dryRun,
       deps: { recent, publishTimeoutMs: PUBLISH_TIMEOUT_MS, ...deps.engineDeps },

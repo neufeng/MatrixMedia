@@ -1,6 +1,5 @@
 "use strict";
 
-import { normalizeXaiSettingsInput } from "../../shared/xaiSettings.js";
 import { buildAutoPublishAccountOptions } from "../../shared/autoPublishAccountOptions.js";
 import { runAutoPublishTaskNow } from "./autoPublishScheduler.js";
 import { findAccountRecordFlexible, listAllAccountRecords } from "./accountLookup.js";
@@ -34,7 +33,6 @@ export function registerAutoPublishIpc(
     store,
     xaiStore,
     app,
-    testXai,
     engineDeps = {},
     listAccounts = listAllAccountRecords,
     findAccountRecord = findAccountRecordFlexible,
@@ -98,40 +96,6 @@ export function registerAutoPublishIpc(
     wrap(async (id) => {
       await runAutoPublishTaskNow(store, xaiStore, app, id, engineDeps);
       return store.list();
-    })
-  );
-
-  ipcMain.handle("xai:get-settings", wrap(async () => ({ settings: xaiStore.getPublic() })));
-
-  ipcMain.handle(
-    "xai:save-settings",
-    wrap(async (input) => ({ settings: xaiStore.save(input || {}) }))
-  );
-
-  ipcMain.handle(
-    "xai:clear-key",
-    wrap(async () => ({ settings: xaiStore.clearKey() }))
-  );
-
-  ipcMain.handle(
-    "xai:test",
-    wrap(async (input) => {
-      let provider;
-      if (input && input.apiKey) {
-        const normalized = normalizeXaiSettingsInput(input);
-        if (!normalized.ok) throw new Error(normalized.message);
-        provider = { ...normalized.value, apiKey: normalized.value.apiKey };
-      } else if (input && input.useSaved) {
-        provider = xaiStore.resolve();
-      } else {
-        const normalized = normalizeXaiSettingsInput({ ...input, apiKey: input && input.apiKey });
-        if (normalized.ok && normalized.value.apiKey) {
-          provider = normalized.value;
-        } else {
-          provider = xaiStore.resolve();
-        }
-      }
-      return testXai(provider);
     })
   );
 }

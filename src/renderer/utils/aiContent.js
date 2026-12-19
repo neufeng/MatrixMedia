@@ -15,6 +15,7 @@ export const listAiProviders = () => invoke("ai:list-providers");
 export const saveAiProvider = (input) => invoke("ai:save-provider", input);
 export const deleteAiProvider = (id) => invoke("ai:delete-provider", id);
 export const setDefaultAiProvider = (id) => invoke("ai:set-default-provider", id);
+export const setAutomationProvider = id => invoke("ai:set-automation-provider", id);
 export const testAiProvider = (input) => invoke("ai:test-provider", input);
 /** options: { providerId?: 指定配置，留空用默认；requestId?: 用于 cancelAiGenerate 中止 } */
 export const generateAiContent = (kind, context, { providerId, requestId } = {}) =>

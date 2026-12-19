@@ -41,6 +41,10 @@ export function registerAiContentIpc(ipcMain, { store, generate = generateConten
   const pending = new Map();
 
   ipcMain.handle("ai:list-providers", wrap(async () => store.list()));
+  ipcMain.handle("ai:set-automation-provider", wrap(async (id) => {
+    store.setAutomation(id);
+    return store.list();
+  }));
 
   ipcMain.handle(
     "ai:save-provider",
@@ -78,7 +82,11 @@ export function registerAiContentIpc(ipcMain, { store, generate = generateConten
         const normalized = normalizeProviderInput({ name: "测试", ...payload });
         if (!normalized.ok) throw new Error(normalized.message);
         const v = normalized.value;
-        const apiKey = v.apiKey || (v.id ? store.resolve(v.id).apiKey : "");
+        const saved = !v.apiKey && v.id ? store.resolve(v.id) : null;
+        if (saved && new URL(saved.baseURL).origin !== new URL(v.baseURL).origin) {
+          throw new Error("切换接口域名或端口时请重新填写 API Key");
+        }
+        const apiKey = v.apiKey || saved?.apiKey;
         if (!apiKey) throw new Error("请填写 API Key");
         provider = { baseURL: v.baseURL, model: v.model, apiKey };
       }

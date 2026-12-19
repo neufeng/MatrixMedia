@@ -266,7 +266,7 @@ test(
 );
 
 const { createWriter } = require("../src/main/services/dramaScript");
-test("xAI 编稿动态读取共享设置，发送字段最小化，校验模型输出", async (t) => {
+test("AI 编稿动态读取共享设置，发送字段最小化，校验模型输出", async (t) => {
   const file = path.join(folder(t), "剧集.srt");
   fs.writeFileSync(file, "1\n00:00:03,000 --> 00:00:04,000\n她签字了。");
   const provider = {
@@ -307,8 +307,9 @@ test("xAI 编稿动态读取共享设置，发送字段最小化，校验模型�
   response = "bad json";
   await assert.rejects(writer.generate(row, file), /有效 JSON/);
   provider.baseURL = "https://example.org";
-  await assert.rejects(writer.generate(row, file), /官方/);
-  assert.equal(calls.length, 3);
+  response = '{"lines":[{"start":3,"text":"她为什么签字？"}]}';
+  assert.equal(await writer.generate(row, file), "3|她为什么签字？");
+  assert.equal(calls[3].baseURL, provider.baseURL);
 });
 test("未配置 Key 时自动制作在文件选择和下载前停止，手动定稿可用", async (t) => {
   const dir = folder(t);
@@ -701,6 +702,30 @@ test(
     assert.equal(local.filename, "local.mp4");
     assert.equal(local.hasSubtitle, false);
     assert.equal(picks, 1);
+    await studio({ action: "reset", id });
+    await assert.rejects(
+      studio({ action: "approve", id, data: { localId: picked.id, auto: true } }),
+      /视频已保存，未找到可用字幕/
+    );
+    assert.equal((await studio({ action: "list" }))[0].status, "ready");
+    await studio({ action: "reset", id });
+    studio = createStudio({
+      ...options,
+      chooseSubtitle: async () => assert.fail("已选片源不应弹出字幕选择框"),
+      recognize: async (source, dest) => {
+        assert.equal(source, sample);
+        fs.writeFileSync(dest, "识别字幕");
+        return dest;
+      },
+    });
+    const file = await studio({ action: "pickSource", id });
+    const [automatic] = await studio({
+      action: "approve",
+      id,
+      data: { localId: file.id, auto: true },
+    });
+    assert.equal(automatic.result.script, "识别字幕");
+    assert.equal(picks, 2);
     assert.equal(downloads, 1);
   }
 );
@@ -780,4 +805,43 @@ test("姜小牙、铁头与李黎可独立加入旁白菜单", async (t) => {
     qwen: { available: (id) => ids.includes(id) },
   });
   assert.deepEqual(await studio({ action: "availableVoices" }), ids);
+});
+
+test("天龙八部与唐伯虎音色按本机部署情况进入旁白菜单", async (t) => {
+  const ids = ["qiaofeng", "duanyu", "xuzhu", "wangyuyan", "tangbohu"];
+  const studio = createStudio({
+    dir: folder(t),
+    qwen: { available: (id) => ids.includes(id) },
+  });
+  assert.deepEqual(await studio({ action: "availableVoices" }), ids);
+});
+
+test("试听按音色读取样音，拒绝未知或未部署的音色", async (t) => {
+  const dir = folder(t);
+  const { localVoice } = require("../src/main/services/dramaVoice");
+  const { preview } = localVoice(dir, "");
+  fs.mkdirSync(path.join(dir, "voices", "qiaofeng"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "demo.wav"), "demo");
+  fs.writeFileSync(path.join(dir, "voices/qiaofeng/preview.wav"), "sample");
+  const studio = createStudio({
+    dir,
+    qwen: { preview, available: (id) => ["fengshen", "qiaofeng"].includes(id) },
+  });
+  const play = (voice) => studio({ action: "previewVoice", data: { voice } });
+  assert.equal((await play("fengshen")).toString(), "demo");
+  assert.equal((await play("qiaofeng")).toString(), "sample");
+  await assert.rejects(play("../unknown"), /未知配音音色/);
+  await assert.rejects(play("duanyu"), /未找到段誉/);
+});
+
+test("紫薇、白娘子、容嬷嬷、刘姥姥、小美和小帅的试听使用各自的音色编号", async (t) => {
+  const ids = ["ziwei", "bainiangzi", "rongmomo", "liulaolao", "xiaomei", "xiaoshuai"];
+  const studio = createStudio({
+    dir: folder(t),
+    qwen: { available: (id) => ids.includes(id), preview: (id) => id },
+  });
+  assert.deepEqual(await studio({ action: "availableVoices" }), ids);
+  for (const voice of ids) {
+    assert.equal(await studio({ action: "previewVoice", data: { voice } }), voice);
+  }
 });

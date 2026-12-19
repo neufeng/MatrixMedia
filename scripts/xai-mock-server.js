@@ -34,9 +34,12 @@ function createXaiMockServer(fixtures = {}) {
         return;
       }
       if (req.url === "/v1/images/generations") {
-        const tiny = Buffer.from("fake-image-bytes").toString("base64");
+        const tiny = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ data: [{ b64_json: tiny }] }));
+        if (fixtures.onImage) fixtures.onImage();
+        const send = () => res.end(JSON.stringify({ data: [{ b64_json: tiny }] }));
+        if (fixtures.imageDelay) setTimeout(send, fixtures.imageDelay);
+        else send();
         return;
       }
       res.writeHead(404);

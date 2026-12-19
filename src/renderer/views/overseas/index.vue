@@ -8,12 +8,15 @@
       <div>
         <h1 class="page-title">海外选片</h1>
         <p>
-          YouTube · {{ state.videos.length }} 条候选 · 已关注
+          YouTube / X · {{ state.videos.length }} 条候选 · 已关注
           {{ state.following.length }} 位 · 今日下载 {{ state.used }} /
           {{ state.limit }}
         </p>
       </div>
       <div>
+        <el-button size="small" icon="el-icon-download" @click="pasteLink(false)"
+          >链接下载</el-button
+        >
         <el-button size="small" @click="connect">{{
           state.youtubeAccount
             ? "断开 · " + state.youtubeAccount
@@ -66,8 +69,11 @@
       <small>按搜索词归类，分方向浏览时优先显示标题相关的作品。</small>
     </div>
     <div class="columns">
-      <aside>
+      <aside ref="creators">
         <h3>推荐博主 · {{ filtered.creators.length }}</h3>
+        <el-button size="mini" icon="el-icon-plus" @click="pasteLink(true)"
+          >添加博主</el-button
+        >
         <el-switch
           v-model="only"
           active-text="只看关注"
@@ -120,11 +126,14 @@
           <article v-for="v in videos.slice(0, limit)" :key="v.id">
             <button class="cover" @click="preview(v.id)">
               <img
+                v-if="v.platform !== 'x' || v.thumbnail"
                 loading="lazy"
                 referrerpolicy="no-referrer"
-                :src="'https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg'"
+                :src="v.platform === 'x' ? v.thumbnail : 'https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg'"
                 :alt="v.title"
-              /><b>{{ v.duration ? v.duration + " 秒" : "Shorts" }}</b>
+              />
+              <span v-else>在 X 查看原帖</span>
+              <b>{{ v.platform === "x" ? "X · " : "" }}{{ v.duration ? Math.round(v.duration) + " 秒" : "视频" }}</b>
             </button>
             <div class="info">
               <strong :title="v.title">{{ v.title }}</strong>
@@ -331,7 +340,43 @@ export default {
         "scan"
       );
     },
-    async withProgress(action, id, transfer, stage) {
+    async pasteLink(creator) {
+      const input = await this.$prompt(
+        creator
+          ? "粘贴 YouTube 频道主页链接。添加后可在推荐列表中本地关注，采集该频道的 Shorts。"
+          : "支持 YouTube 视频、Shorts 和 X 公开帖子（取首个视频）。请确认平台允许下载且你已获得授权。",
+        creator ? "添加推荐博主" : "通过链接下载视频",
+        {
+          inputPlaceholder: creator
+            ? "https://www.youtube.com/@..."
+            : "https://x.com/.../status/... 或 YouTube 链接",
+          inputPattern: /\S/,
+          inputErrorMessage: "请粘贴链接",
+          confirmButtonText: creator ? "添加" : "确认并下载",
+          cancelButtonText: "取消",
+        }
+      ).catch(() => null);
+      if (!input) return;
+      const url = input.value.trim();
+      if (creator) {
+        if (await this.request("addCreator", null, { url })) {
+          this.category = "";
+          this.$refs.creators.scrollTop = 0;
+        }
+        return;
+      }
+      const result = await this.withProgress(
+        "downloadLink", null,
+        { heading: "下载视频", title: url.split("?")[0] },
+        "resolve", { url }
+      );
+      if (result) {
+        this.category = "";
+        this.channel = "";
+        shell.showItemInFolder(result.filePath);
+      }
+    },
+    async withProgress(action, id, transfer, stage, extra) {
       if (this.busy || this.transfer) return;
       this.transfer = transfer;
       this.progress = { stage };
@@ -345,7 +390,7 @@ export default {
       };
       ipcRenderer.on("overseas:progress", this._onProgress);
       try {
-        return await this.request(action, id);
+        return await this.request(action, id, extra);
       } finally {
         this.stopProgress();
       }
@@ -371,6 +416,7 @@ export default {
       return Number(n).toLocaleString("zh-CN");
     },
     preview(id) {
+      if (/^x\.\d+$/.test(id)) return shell.openExternal("https://x.com/i/status/" + id.slice(2));
       shell.openExternal(
         "https://www.youtube.com/watch?v=" + encodeURIComponent(id)
       );
@@ -385,6 +431,8 @@ export default {
       this.status =
         action === "connect"
           ? "请在浏览器中完成 YouTube 授权…"
+          : action === "addCreator"
+          ? "正在读取 YouTube 频道…"
           : action === "scan"
           ? "正在采集 YouTube 视频…"
           : ["prepare", "download"].includes(action)

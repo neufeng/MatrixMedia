@@ -46,6 +46,11 @@ export function shouldAutoPublishDryRun(task) {
   return !task || !isStrictTrue(task.allowRealPublish);
 }
 
+// 旧任务只对已启用联网热点的任务默认开放简讯兜底。
+export function useNewsFallback(task) {
+  return task.newsFallback === undefined ? task.liveTopics === true : task.newsFallback === true;
+}
+
 const MAX_NAME = 80;
 const MAX_PROMPT = 4000;
 export const WEITOUTIAO_MIN = 40;
@@ -182,7 +187,10 @@ export function normalizeAutoPublishTaskInput(input, { isNew = false } = {}) {
   }
 
   const topicPrompt = String(input.topicPrompt || "").trim();
-  if (!topicPrompt) return { ok: false, message: "请填写选题 / 提示词" };
+  const localNews = input.localNews === true;
+  const newsKeywords = String(input.newsKeywords || "").trim();
+  if (newsKeywords.length > 200) return { ok: false, message: "新闻关键词最多 200 字" };
+  if (!localNews && !topicPrompt) return { ok: false, message: "请填写选题 / 提示词" };
   if (topicPrompt.length > MAX_PROMPT) return { ok: false, message: "提示词过长" };
 
   const scheduleType = String((input.schedule && input.schedule.type) || "once").trim();
@@ -222,9 +230,12 @@ export function normalizeAutoPublishTaskInput(input, { isNew = false } = {}) {
     phone,
     textType,
     topicPrompt,
+    localNews,
+    newsKeywords,
+    newsFallback: useNewsFallback(input),
     liveTopics: isStrictTrue(input.liveTopics),
     imagePrompt: String(input.imagePrompt || "").trim().slice(0, MAX_PROMPT),
-    generateImage: input.generateImage !== false,
+    generateImage: !localNews && input.generateImage !== false,
     schedule,
     enabled,
     allowRealPublish,

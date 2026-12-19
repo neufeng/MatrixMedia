@@ -258,6 +258,46 @@ async function main() {
     assert.ok(edited.lastRunAt != null);
     fs.rmSync(preserveCtx.dir, { recursive: true, force: true });
 
+    // 无密钥、无提示词、无图片模型时仍能完成本地调度。
+    const local = mkStore(() => nine);
+    const localTask = local.store.saveTask(baseDailyTask({
+      topicPrompt: "", localNews: true, newsKeywords: "汽车、消费", generateImage: true,
+    }), { isNew: true });
+    assert.strictEqual(localTask.generateImage, false);
+    setNextRunAt(local.store, localTask.id, nine);
+    const titles = ["汽车行业发布新数据", "消费市场周报", "其他新闻"];
+    const feed = titles.map((title, i) =>
+      `<item><title>${title}</title><link>https://www.chinanews.com.cn/sh/2026/12-19/${i}.shtml</link><pubDate>${new Date().toUTCString()}</pubDate></item>`
+    ).join("");
+    const localDeps = {
+      store: local.store,
+      engineDeps: { newsHttp: { get: async () => ({ data: "<rss><channel>" + feed + "</channel></rss>" }) } },
+    };
+    await runSchedulerTickForTest(localDeps);
+    const brief = local.store.list().runs[0];
+    assert.strictEqual(brief.status, "success", brief.message);
+    assert.strictEqual(brief.dryRun, true);
+    assert.strictEqual(brief.newsSources.length, 2);
+    assert.ok(brief.contentPreview.includes("中新网") && brief.contentPreview.includes(titles[1]));
+    assert.ok(!brief.contentPreview.includes(titles[2]));
+    assert.strictEqual(brief.imagePath, "");
+    setNextRunAt(local.store, localTask.id, nine);
+    await runSchedulerTickForTest(localDeps);
+    assert.match(local.store.list().runs[0].message, /未使用的新闻/);
+    const fallbackTask = local.store.saveTask(baseDailyTask({ liveTopics: true }), { isNew: true });
+    assert.strictEqual(fallbackTask.newsFallback, true);
+    setNextRunAt(local.store, fallbackTask.id, nine);
+    await runSchedulerTickForTest({
+      ...localDeps, app: { getPath: () => local.dir },
+      xaiStore: { resolve() { throw Error("未配置服务商"); } },
+    });
+    const fallbackRun = local.store.list().runs[0];
+    assert.strictEqual(fallbackRun.status, "success");
+    assert.strictEqual(fallbackRun.dryRun, true);
+    assert.match(fallbackRun.message, /AI 配置读取失败，改用本地新闻简讯/);
+    assert.ok(fallbackRun.newsSources.length);
+    fs.rmSync(local.dir, { recursive: true, force: true });
+
     console.log("test:auto-publish-scheduler: ok");
   } finally {
     server.close();

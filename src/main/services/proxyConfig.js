@@ -2,6 +2,7 @@
 
 import { session } from "electron";
 import {
+  normalizeAccountProxy,
   parseProxyUrl,
   isAccountProxyEnabled,
   pickActiveAccountProxy,
@@ -117,6 +118,10 @@ export async function applyAccountProxyToSession({
   if (proxy === undefined) {
     const account = findAccountRecord(phone, pt, partitionKey);
     proxy = account && account.proxy;
+  }
+  // 不能把启用但配置无效的视频号代理当作未配置，避免意外切换到直连。
+  if (pt === "视频号" && !normalizeAccountProxy(proxy).ok) {
+    throw new Error("视频号代理配置无效，请检查账号代理设置");
   }
   proxy = pickActiveAccountProxy(proxy);
 

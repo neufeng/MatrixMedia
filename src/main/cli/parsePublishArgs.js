@@ -657,7 +657,7 @@ export function publishHelpText() {
       --cs, --creative-statement <val>  creative statement value for single-file mode.
                             Valid values: none | ai_generated | fiction | marketing | personal_opinion | repost | self_made_no_repost
                             (self_made_no_repost is blbl-only). Default: none.
-      --cover <path>    自定义封面图片路径（抖音/快手/视频号生效；竖封面 3:4 比例最佳，
+      --cover <path>    自定义封面图片路径（头条横版建议 1920×1080 或更高，抖音/快手/视频号竖封面 3:4 比例最佳，
                             抖音横封面基于竖封面自动生成；视频号仅收 jpg/png）。
                             单文件模式传绝对路径；--dir 批量模式下全局覆盖 xlsx「封面」列，
                             未传时用 xlsx 每行的封面列（相对路径相对视频目录解析）

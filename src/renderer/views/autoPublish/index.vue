@@ -3,12 +3,10 @@
     <div class="page-header">
       <h1 class="page-title">AI 定时发帖</h1>
       <p class="page-desc">
-        使用 xAI 生成本地图文并定时发布。仅当<strong>本应用正在运行</strong>时才会触发调度；退出后不执行。
+        本地新闻简讯无需 API Key。使用 AI 图文时，请先在「项目详情 → AI 设置」配置服务商。仅当<strong>本应用正在运行</strong>时才会触发调度；退出后不执行。
         漏跑不补发，仅跳到下一档。默认不开启正式发帖，需分别启用任务并勾选「允许正式自动发布」。
       </p>
     </div>
-
-    <xai-settings-panel class="section-block" />
 
     <el-card shadow="never" class="section-block">
       <div slot="header" class="toolbar">
@@ -19,6 +17,9 @@
       </div>
       <el-table :data="tasks" border size="small" v-loading="loading">
         <el-table-column prop="name" label="名称" min-width="120" />
+        <el-table-column label="内容模式" width="100">
+          <template slot-scope="{ row }">{{ row.localNews === true ? "本地简讯" : "AI 图文" }}</template>
+        </el-table-column>
         <el-table-column prop="pt" label="平台" width="72" />
         <el-table-column prop="phone" label="账号" min-width="140" show-overflow-tooltip />
         <el-table-column label="调度" min-width="160">
@@ -74,7 +75,13 @@
         <el-table-column prop="message" label="说明" min-width="200" show-overflow-tooltip />
         <el-table-column label="热点与出处" min-width="150">
           <template slot-scope="{ row }">
-            <details v-if="row.sourceUrl">
+            <details v-if="row.newsSources && row.newsSources.length">
+              <summary>中新网 · {{ row.newsSources.length }} 条</summary>
+              <p v-for="item in row.newsSources" :key="item.url" style="word-break: break-all; user-select: text">
+                {{ item.title }}<br />{{ item.url }}
+              </p>
+            </details>
+            <details v-else-if="row.sourceUrl">
               <summary>{{ row.eventDate }} {{ row.anchor }}</summary>
               <span style="word-break: break-all; user-select: text">{{ row.sourceUrl }}</span>
             </details>
@@ -123,26 +130,46 @@
             当前所选账号不在{{ editing.pt }}账号列表中，请重新选择
           </p>
         </el-form-item>
-        <el-form-item label="联网找热点">
-          <el-switch v-model="editing.liveTopics" />
-          <div v-if="editing.liveTopics">
-            每次通过 xAI 搜索今昨新进展，可能额外计费。无合适来源时不发帖。建议先仅生成，在历史中核对出处。
-          </div>
+        <el-form-item label="内容模式">
+          <el-radio-group v-model="editing.localNews">
+            <el-radio :label="true">本地新闻简讯</el-radio>
+            <el-radio :label="false">AI 图文</el-radio>
+          </el-radio-group>
         </el-form-item>
-        <el-form-item label="选题 / 提示词" required>
-          <el-input
-            v-model="editing.topicPrompt"
-            type="textarea"
-            :rows="4"
-            :placeholder="editing.liveTopics ? '例如：关注外卖平台规则变化，写给小店老板，算清优惠成本由谁承担' : '填写具体场景、读者和想讨论的分歧，涉及时事请附素材'"
-          />
+        <el-form-item v-if="editing.localNews" label="新闻关键词">
+          <el-input v-model="editing.newsKeywords" maxlength="200" placeholder="例如：汽车、教育、消费。留空不限主题" />
+          <p class="form-tip">标题匹配任一关键词即可。按报道日期选取今昨同一天的 1～3 条中新网标题，注明来源，纯文字发布。需要联网读取 RSS，不调用 AI，不生成配图。没有匹配新闻时不发帖。</p>
         </el-form-item>
-        <el-form-item label="配图提示词">
-          <el-input v-model="editing.imagePrompt" type="textarea" :rows="2" placeholder="按最终正文配图，可补充画风、构图等偏好" />
-        </el-form-item>
-        <el-form-item label="生成配图">
-          <el-switch v-model="editing.generateImage" />
-        </el-form-item>
+        <template v-else>
+          <el-form-item label="联网找热点">
+            <el-switch v-model="editing.liveTopics" @change="editing.newsFallback = $event" />
+            <div v-if="editing.liveTopics">
+              优先从中新网 RSS 选取今昨新闻，未找到可用原文时改用所选服务商的联网搜索，可能额外计费。建议先仅生成，在历史中核对出处。
+            </div>
+          </el-form-item>
+          <el-form-item label="简讯兜底">
+            <el-switch v-model="editing.newsFallback" />
+            <template v-if="editing.newsFallback">
+              <p class="form-tip">AI 不可用、选题或正文失败时，改发中新网纯文字简讯。仅按下方关键词筛选，不使用 AI 提示词。无匹配新闻时不发帖。</p>
+              <el-input v-model="editing.newsKeywords" maxlength="200" placeholder="兜底关键词，例如汽车、教育。留空不限主题" />
+            </template>
+          </el-form-item>
+          <el-form-item label="选题 / 提示词" required>
+            <el-input
+              v-model="editing.topicPrompt"
+              type="textarea"
+              :rows="4"
+              :placeholder="editing.liveTopics ? '例如：关注外卖平台规则变化，写给小店老板，算清优惠成本由谁承担' : '填写具体场景、读者和想讨论的分歧，涉及时事请附素材'"
+            />
+          </el-form-item>
+          <el-form-item label="配图提示词">
+            <el-input v-model="editing.imagePrompt" type="textarea" :rows="2" placeholder="按最终正文配图，可补充画风、构图等偏好" />
+          </el-form-item>
+          <el-form-item label="生成配图">
+            <el-switch v-model="editing.generateImage" />
+            <p v-if="editing.generateImage" class="form-tip">配图最多等待 60 秒。未配置图片模型或配图失败时，保留正文，改用纯文字。</p>
+          </el-form-item>
+        </template>
         <el-form-item label="调度类型">
           <el-radio-group v-model="editing.schedule.type">
             <el-radio label="once">一次性</el-radio>
@@ -185,7 +212,7 @@
         <el-form-item label="正式自动发布">
           <el-switch v-model="editing.allowRealPublish" />
           <span class="form-tip danger">
-            关闭时仅调用 xAI 生成，不向平台发帖。须点「保存」后生效；立即执行/定时触发以<strong>已保存</strong>的开关为准。
+            关闭时仅生成预览，不向平台发帖。须点「保存」后生效；立即执行/定时触发以<strong>已保存</strong>的开关为准。
           </span>
         </el-form-item>
       </el-form>
@@ -198,7 +225,7 @@
 </template>
 
 <script>
-import XaiSettingsPanel from "@/components/autoPublish/XaiSettingsPanel.vue";
+import { useNewsFallback } from "../../../shared/autoPublishTask.js";
 import {
   listAutoPublish,
   listAutoPublishAccounts,
@@ -216,6 +243,9 @@ function blankTask() {
     pt: "头条",
     phone: "",
     textType: "weitoutiao",
+    localNews: true,
+    newsKeywords: "",
+    newsFallback: true,
     topicPrompt: "",
     liveTopics: true,
     imagePrompt: "",
@@ -230,7 +260,6 @@ function blankTask() {
 
 export default {
   name: "AutoPublishPage",
-  components: { XaiSettingsPanel },
   data() {
     return {
       loading: false,
@@ -309,6 +338,8 @@ export default {
         this.editing = {
           ...blankTask(),
           ...JSON.parse(JSON.stringify(row)),
+          localNews: row.localNews === true,
+          newsFallback: useNewsFallback(row),
           liveTopics: row.liveTopics === true,
           oncePicker: row.schedule && row.schedule.onceAt ? row.schedule.onceAt : "",
           dailyPicker: (row.schedule && row.schedule.dailyTime) || "10:00:00",
@@ -337,6 +368,9 @@ export default {
         pt: e.pt,
         phone: e.phone,
         textType: "weitoutiao",
+        localNews: e.localNews === true,
+        newsKeywords: e.newsKeywords,
+        newsFallback: e.newsFallback === true,
         topicPrompt: e.topicPrompt,
         liveTopics: e.liveTopics === true,
         imagePrompt: e.imagePrompt,
@@ -370,9 +404,7 @@ export default {
     async runNow(row) {
       try {
         await this.$confirm(
-          row.allowRealPublish
-            ? "将立即执行一次：调用 xAI 并尝试发布到头条微头条，继续？"
-            : "将立即执行一次：仅调用 xAI 生成（不发帖），继续？",
+          `将立即生成${row.localNews ? "本地新闻简讯" : "AI 图文"}${row.allowRealPublish ? "并发布到头条微头条" : "预览（不发帖）"}，继续吗？`,
           "确认",
           { type: "warning" }
         );

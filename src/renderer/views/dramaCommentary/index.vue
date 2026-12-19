@@ -11,15 +11,9 @@
     <header>
       <div>
         <h1 class="page-title">热剧解说</h1>
-        <p>头条横屏 · xAI 编稿 · 本地配音与剪辑</p>
+        <p>头条横屏 · AI 编稿 · 本地配音与剪辑 · 在「项目详情 → AI 设置」配置服务商</p>
       </div>
       <div>
-        <el-button
-          size="small"
-          icon="el-icon-setting"
-          @click="settingsVisible = true"
-          >xAI 设置</el-button
-        >
         <el-button
           type="primary"
           size="small"
@@ -32,14 +26,6 @@
         >
       </div>
     </header>
-    <el-dialog
-      title="热剧解说与 AI 定时发帖共用此配置"
-      width="620px"
-      append-to-body
-      :visible.sync="settingsVisible"
-    >
-      <XaiSettingsPanel v-if="settingsVisible" />
-    </el-dialog>
     <el-tabs v-model="tab">
       <el-tab-pane :label="'选题库 · ' + candidates.length" name="ideas" />
       <el-tab-pane :label="'制作队列 · ' + jobs.length" name="jobs" />
@@ -358,7 +344,7 @@
             placeholder="https://…  MP4 / MOV / MKV"
         /></el-form-item>
         <el-checkbox v-model="rights.auto"
-          >用 xAI 编稿并自动配音、剪辑</el-checkbox
+          >用 AI 编稿并自动配音、剪辑</el-checkbox
         >
         <VoicePicker
           v-if="rights.auto"
@@ -367,7 +353,7 @@
           :busy="busy"
         />
         <p v-if="rights.auto">
-          {{ notice }} 平台视频没有独立字幕时，Mac
+          {{ notice }} 平台视频或已选本地片源没有可用字幕时，Mac
           会尝试识别画面下方的中文字幕，可能需要数分钟。
         </p>
         <p>以下授权信息均为选填。填写到期日后将检查有效期。</p>
@@ -474,7 +460,7 @@
         :loading="busy"
         @click="send('generate', editing.id)"
         >{{
-          editing.hasSubtitle ? "用已有字幕编稿" : "用 xAI 从 SRT 字幕编稿"
+          editing.hasSubtitle ? "用已有字幕编稿" : "用 AI 从 SRT 字幕编稿"
         }}</el-button
       >
       <p>
@@ -546,7 +532,6 @@
 import { ipcRenderer } from "electron";
 import DramaSearch from "./DramaSearch.vue";
 import VoicePicker from "./VoicePicker.vue";
-import XaiSettingsPanel from "@/components/autoPublish/XaiSettingsPanel.vue";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import { localVoices } from "../../../shared/dramaVoices";
 import { defaultScores } from "../../../shared/dramaScores";
@@ -559,12 +544,11 @@ function blank() {
   };
 }
 export default {
-  components: { DramaSearch, VoicePicker, LocalVideoPublish, XaiSettingsPanel },
+  components: { DramaSearch, VoicePicker, LocalVideoPublish },
   data() {
     return {
-      settingsVisible: false,
       notice:
-        "编稿会将剧名、集数、切入角度和下载、识别或选择的字幕文本及时间码发送给 xAI，可能产生 API 费用。原视频留在本机。",
+        "编稿会将剧名、集数、切入角度和下载、识别或选择的字幕文本及时间码发送给所选 AI 服务商，可能产生 API 费用。原视频留在本机。",
       downloads: [],
       searchResults: null,
       picked: null,

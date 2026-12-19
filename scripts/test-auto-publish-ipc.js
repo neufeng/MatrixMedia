@@ -24,8 +24,7 @@ function load(entry, name) {
 
 const { registerAutoPublishIpc } = load("src/main/services/autoPublishIpc.js", "autoPublishIpc.cjs");
 const { createAutoPublishStore } = load("src/main/services/autoPublishStore.js", "autoPublishStore.cjs");
-const { createXaiKeyStore } = load("src/main/services/xaiKeyStore.js", "xaiKeyStore.cjs");
-const { testXaiConnection } = load("src/main/services/xaiClient.js", "xaiClient.cjs");
+const { createAiKeyStore } = load("src/main/services/aiKeyStore.js", "autoAiStore.cjs");
 
 async function main() {
   const { server } = createXaiMockServer();
@@ -33,8 +32,9 @@ async function main() {
   const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mm-ap-ipc-"));
   const store = createAutoPublishStore({ filePath: path.join(dir, "tasks.json") });
-  const xaiStore = createXaiKeyStore({ filePath: path.join(dir, "xai.json"), safeStorage: null });
-  xaiStore.save({ apiKey: VALID_KEY, baseURL, chatModel: "m", imageModel: "i" });
+  const ai = createAiKeyStore({ filePath: path.join(dir, "ai-settings.json") });
+  ai.save({ name: "共享", apiKey: VALID_KEY, baseURL, model: "m", imageModel: "i" });
+  const xaiStore = { resolve: () => ai.resolveAutomation() };
 
   const handlers = new Map();
   const fakeApp = { getPath: () => dir };
@@ -51,7 +51,6 @@ async function main() {
       store,
       xaiStore,
       app: fakeApp,
-      testXai: testXaiConnection,
       listAccounts: () => [mockAccount],
       findAccountRecord: ({ phone, pt }) =>
         phone === "u" && pt === "头条" ? mockAccount : null,
@@ -62,10 +61,8 @@ async function main() {
   const ext = await handlers.get("autoPublish:list")({ senderFrame: { url: "https://evil.com/" } });
   assert.strictEqual(ext.ok, false);
 
-  let res = await call("xai:test", { useSaved: true });
-  assert.strictEqual(res.ok, true);
-
-  res = await call("autoPublish:list-accounts", { pt: "头条" });
+  assert.ok(!handlers.has("xai:save-settings"));
+  let res = await call("autoPublish:list-accounts", { pt: "头条" });
   assert.strictEqual(res.ok, true);
   assert.strictEqual(res.accounts.length, 1);
   assert.strictEqual(res.accounts[0].partition, "persist:u头条");

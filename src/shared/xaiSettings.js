@@ -5,10 +5,10 @@
  * 文档：https://docs.x.ai — Chat: POST /v1/chat/completions；图片: POST /v1/images/generations
  */
 
-import { maskApiKey, redactSecret } from "./aiContent.js";
+import { maskApiKey, redactSecret, XAI_LATEST_MODEL } from "./aiContent.js";
 
 export const XAI_DEFAULT_BASE_URL = "https://api.x.ai/v1";
-export const XAI_DEFAULT_CHAT_MODEL = "grok-4-fast";
+export const XAI_DEFAULT_CHAT_MODEL = XAI_LATEST_MODEL;
 export const XAI_DEFAULT_IMAGE_MODEL = "grok-imagine-image-2.0";
 
 const MAX_KEY = 500;
