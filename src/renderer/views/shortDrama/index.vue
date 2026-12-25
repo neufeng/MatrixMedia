@@ -571,6 +571,7 @@ export default {
     if (this.busy) return;
     try {
       const init = await rpc("init");
+      this.projects = init.list;
       this.providers = init.providers;
       this._default = init.defaultId;
       if (!this.p.writer) this.p.writer = this._default || "";
