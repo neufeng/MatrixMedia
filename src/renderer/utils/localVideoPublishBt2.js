@@ -5,15 +5,22 @@ export function sanitizeVideohaoBt2Input(value) {
   return String(value || "").replace(VIDEOHAO_BT2_SANITIZE_REG, "");
 }
 
+export function videohaoBt2Length(value) {
+  return Array.from(String(value || "").trim()).length;
+}
+
 export function validateVideohaoBt2(value) {
   const bt2 = String(value || "").trim();
   if (!bt2) {
     // 短标题非必填，空值不报错
     return "";
   }
-  const len = Array.from(bt2).length;
-  if (len < 6 || len > 16) {
-    return "视频号概括短标题长度需为 6～16 字";
+  const len = videohaoBt2Length(bt2);
+  if (len < 6) {
+    return `视频号短标题当前 ${len} 字，至少 6 字，还需补充 ${6 - len} 字`;
+  }
+  if (len > 16) {
+    return `视频号短标题当前 ${len} 字，最多 16 字，请删减 ${len - 16} 字`;
   }
   if (!VIDEOHAO_BT2_ALLOWED_REG.test(bt2)) {
     return "视频号概括短标题不能包含特殊标点符号";

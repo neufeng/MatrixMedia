@@ -365,8 +365,14 @@
     >
       <el-form v-if="needsSphTitle" label-width="120px" size="small">
         <el-form-item label="视频号短标题" required>
-          <el-input v-model="form.shortTitle" maxlength="16" show-word-limit
-            placeholder="请填写 6～16 字的短标题，仅限中文、英文、数字和空格" />
+          <el-input v-model="form.shortTitle"
+            placeholder="请填写 6～16 字的短标题，仅限中文、英文、数字和空格">
+            <span slot="append">{{ videohaoBt2Length(form.shortTitle) }} / 16</span>
+          </el-input>
+          <div v-if="form.shortTitle.trim()" class="el-form-item__error">
+            {{ validateVideohaoBt2(form.shortTitle) }}
+          </div>
+          <div v-else class="bt2-tip">请填写 6～16 字，首尾空格不计入字数</div>
         </el-form-item>
         <el-form-item label="视频号简介">
           <el-input v-model="sphDescription" type="textarea" :rows="2" :placeholder="form.bt1" />
@@ -734,6 +740,7 @@ import {
   isVideohaoBt2AllowedChar,
   sanitizeVideohaoBt2Input,
   suggestVideohaoShortTitle,
+  videohaoBt2Length,
   validateVideohaoBt2 as validateVideohaoBt2Value,
 } from "@/utils/localVideoPublishBt2";
 import { normalizeVideoMetadata } from "../../shared/videoMetadata.js";
@@ -1741,6 +1748,7 @@ export default {
       if (!dt.isAfter(moment())) return "定时发布时间必须是未来时间";
       return "";
     },
+    videohaoBt2Length,
     validateVideohaoBt2(value) {
       return validateVideohaoBt2Value(value);
     },

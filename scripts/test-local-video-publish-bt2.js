@@ -13,8 +13,15 @@ const {
   sanitizeVideohaoBt2Input,
   suggestVideohaoShortTitle,
   validateVideohaoBt2,
+  videohaoBt2Length,
 } = require("../src/renderer/utils/localVideoPublishBt2");
 
+assert.strictEqual(videohaoBt2Length("  海外选片集  "), 5);
+assert.match(validateVideohaoBt2("  海外选片集  "), /还需补充 1 字/);
+assert.match(validateVideohaoBt2("片".repeat(17)), /请删减 1 字/);
+assert.strictEqual(validateVideohaoBt2("片".repeat(16)), "");
+assert.strictEqual(validateVideohaoBt2("  海外选片合集  "), "");
+assert.strictEqual(validateVideohaoBt2(""), "");
 assert.strictEqual(validateVideohaoBt2("概括视频主要内容"), "");
 assert.strictEqual(
   validateVideohaoBt2("概括视频，主要内容"),
