@@ -32,6 +32,9 @@
           >
         </div>
         <div class="toolbar-right">
+          <el-button plain icon="el-icon-refresh" :loading="refreshingRecords" @click="loadRecords"
+            >刷新列表</el-button
+          >
           <el-button plain :loading="exportingHistory" @click="exportHistory"
             >导出当前记录</el-button
           >
@@ -211,7 +214,7 @@ import ptConfig from "@/utils/configUrl";
 import openLoginWindow from "@/utils/openLoginWindow";
 import LocalVideoPublish from "@/components/LocalVideoPublish.vue";
 import LocalArticlePublish from "@/components/LocalArticlePublish.vue";
-import { normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
+import { buildPlatformVideoText, normalizeVideoRecordMetadata } from "../../../shared/videoMetadata.js";
 import {
   buildAccountPartitionOf,
   recordAccountKeyOf,
@@ -231,6 +234,7 @@ export default {
       statusCalss: ".video-card-zQ02ng",
       ptConfig,
       dataList: {},
+      refreshingRecords: false,
       exportingHistory: false,
       taskHandlers: new Map(),
       statusLoadingMap: {},
@@ -322,13 +326,27 @@ export default {
       const key = this.getStatusRowKey(row);
       this.$set(this.statusLoadingMap, key, true);
       try {
-        const tasks = targets.map((item, idx) => ({
-          key: String(idx),
-          group: recordGroupOf(item),
-          platform: item.pt,
-          partition: buildAccountPartitionOf(item, item.pt),
-          title: item.title || item.bt || item.textOtherName || "",
-        }));
+        const tasks = targets.map((item, idx) => {
+          const task = {
+            key: String(idx),
+            group: recordGroupOf(item),
+            platform: item.pt,
+            partition: buildAccountPartitionOf(item, item.pt),
+            title: item.title || item.bt || item.textOtherName || "",
+            lastPublishAt: Number(item.lastPublishAt) || 0,
+          };
+          // 两个平台的作品列表可能展示短标题或带话题的描述。
+          if (item.pt === "抖音" || item.pt === "视频号") {
+            const meta = normalizeVideoRecordMetadata(item);
+            const text = buildPlatformVideoText(item.pt, meta);
+            task.shortTitle = text.shortTitle.replace(/[，。、\/,;:!?'"()\[\]{}<>]/g, " ");
+            if (meta.description) {
+              task.caption = text.description;
+              task.description = meta.description;
+            }
+          }
+          return task;
+        });
         const res = await ipcRenderer.invoke("stats:match-works", { tasks });
         const matches = (res && res.matches) || {};
         let okCount = 0;
@@ -343,37 +361,39 @@ export default {
             this.ptConfig[item.pt] && this.ptConfig[item.pt].listIndex
               ? this.ptConfig[item.pt].listIndex
               : "";
-          await dataRequest({
+          const result = await dataRequest({
             type: "update",
             fileName: "pushData",
             item: {
               ...payload,
               status: true,
-              videoLink: m.url || fallbackUrl,
+              videoLink: m.url || item.videoLink || fallbackUrl,
               // 命中即发布成功：与 syncPublishProgress 成功分支对齐，
               // 否则标签渲染取 publishStatus 永远停在「发布中」（#71）
               publishStatus:
                 item.publishMode === "draft" ? "draft" : "success",
               publishSuccessCount:
-                this.normalizeCount(item.publishSuccessCount) + 1,
+                ["success", "draft"].includes(item.publishStatus)
+                  ? Math.max(1, this.normalizeCount(item.publishSuccessCount))
+                  : this.normalizeCount(item.publishSuccessCount) + 1,
               lastPublishMessage: "已通过作品列表确认发布",
               lastPublishAt: Date.now(),
             },
           });
+          if (result.success === false) throw new Error(result.message || "保存核对结果失败");
           okCount++;
         }
         const failCount = targets.length - okCount;
         const errors = (res && res.errors) || [];
         if (okCount > 0 && failCount === 0) {
           this.$message.success(`全部 ${okCount} 条记录已确认发布成功`);
+        } else if (errors.length) {
+          const details = errors.map((e) => `${e.group}·${e.platform} ${e.error}`).join("；");
+          if (okCount) this.$message.warning(`${okCount} 条已确认，部分作品列表获取失败：${details}`);
+          else this.$message.error("作品列表获取失败：" + details);
         } else if (okCount > 0) {
           this.$message.warning(
             `${okCount} 条已确认发布成功，${failCount} 条未在作品列表中找到`
-          );
-        } else if (errors.length) {
-          this.$message.error(
-            "获取失败：" +
-              errors.map((e) => `${e.group}·${e.platform} ${e.error}`).join("；")
           );
         } else {
           this.$message.warning(
@@ -381,8 +401,7 @@ export default {
           );
         }
         // 刷新发布记录
-        const r = await dataRequest({ type: "get", fileName: "pushData" });
-        this.initDataFiltered(r.data || {});
+        await this.loadRecords();
       } catch (err) {
         this.$message.error(
           "获取状态失败：" + (err && err.message ? err.message : err)
@@ -902,13 +921,22 @@ export default {
       this.$refs.articlePublishRef.open(mode);
     },
 
-    loadRecords() {
-      dataRequest({
-        type: "get",
-        fileName: "pushData",
-      }).then((r) => {
+    async loadRecords() {
+      // 回执、手动刷新和切换页面可能并发，只采用最新一次读取。
+      const request = (this._recordsRequest || 0) + 1;
+      this._recordsRequest = request;
+      this.refreshingRecords = true;
+      try {
+        const r = await dataRequest({ type: "get", fileName: "pushData" });
+        if (request !== this._recordsRequest) return;
+        if (r.success === false) throw new Error(r.message || "读取发布记录失败");
         this.initDataFiltered(r.data || {});
-      });
+      } catch (err) {
+        if (request === this._recordsRequest)
+          this.$message.error("刷新列表失败：" + err.message);
+      } finally {
+        if (request === this._recordsRequest) this.refreshingRecords = false;
+      }
     },
 
     initDataFiltered(data) {

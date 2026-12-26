@@ -45,24 +45,26 @@ const ADAPTERS = {
     landingPage: "https://creator.douyin.com/creator-micro/data-center/operation",
     settleMs: 6000, // 等 secsdk 初始化（自动给 fetch 注入 x-secsdk-csrf-token）
     loginUrlPattern: /login|passport/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
   const fmt = (t) => new Date(t + 8 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
   // 1) 数据中心看板：近 30 天（total_fans_cnt 日序列用于回填粉丝历史）
-  const dash = await __post("/janus/douyin/creator/data/overview/dashboard", {
-    recent_days: 30,
-    date_range: { start_date: fmt(Date.now() - 30 * ${DAY_MS}), end_date: fmt(Date.now() - ${DAY_MS}) },
-  });
-  if (dash.json.status_code !== 0) throw new Error("dashboard: " + (dash.json.status_msg || dash.json.status_code));
-  for (const m of dash.json.metrics || []) {
-    if (m.english_metric_name === "total_fans_cnt") {
-      out.overview.fans = __num(m.metric_value);
-      out.fansHistory = (m.trends || []).map((t) => ({
-        date: String(t.date_time).replace(/(\\d{4})(\\d{2})(\\d{2})/, "$1-$2-$3"),
-        value: __num(t.value),
-      }));
+  if (!${worksOnly}) {
+    const dash = await __post("/janus/douyin/creator/data/overview/dashboard", {
+      recent_days: 30,
+      date_range: { start_date: fmt(Date.now() - 30 * ${DAY_MS}), end_date: fmt(Date.now() - ${DAY_MS}) },
+    });
+    if (dash.json.status_code !== 0) throw new Error("dashboard: " + (dash.json.status_msg || dash.json.status_code));
+    for (const m of dash.json.metrics || []) {
+      if (m.english_metric_name === "total_fans_cnt") {
+        out.overview.fans = __num(m.metric_value);
+        out.fansHistory = (m.trends || []).map((t) => ({
+          date: String(t.date_time).replace(/(\\d{4})(\\d{2})(\\d{2})/, "$1-$2-$3"),
+          value: __num(t.value),
+        }));
+      }
     }
   }
   // 2) 作品列表（游标分页 max_cursor）
@@ -81,6 +83,7 @@ const ADAPTERS = {
         workId: String(it.id),
         url: "https://www.douyin.com/video/" + it.id,
         title: it.description || it.item_title || "(无标题)",
+        itemTitle: it.item_title || "",
         publishTime: __num(it.create_time) * 1000,
         play: __num(mt.view_count),
         like: __num(mt.like_count),
@@ -109,7 +112,7 @@ const ADAPTERS = {
     userAgent:
       "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.198 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF",
     loginUrlPattern: /login|qrcode/,
-    collectScript: () => `
+    collectScript: ({ worksOnly = false } = {}) => `
 (async () => {
   ${FETCH_HELPER}
   const out = { overview: {}, fansHistory: [], works: [] };
@@ -118,20 +121,22 @@ const ADAPTERS = {
     return (Math.floor(now / ${DAY_MS}) * ${DAY_MS} - 8 * 3600e3 - ago * ${DAY_MS}) / 1000;
   };
   // 1) 粉丝趋势：一次拉 365 天（视频号支持历史回溯）
-  const fans = await __post("/cgi-bin/mmfinderassistant-bin/statistic/fans_trend", {
-    startTs: String(dayStart(365)), endTs: String(dayStart(0)),
-    interval: 3, timestamp: String(Date.now()),
-    _log_finder_uin: "", _log_finder_id: "", rawKeyBuff: "",
-    pluginSessionId: null, scene: 7, reqScene: 7,
-  });
-  if (fans.json.errCode !== 0) throw new Error("fans_trend: " + (fans.json.errMsg || fans.json.errCode));
-  const totals = (fans.json.data && fans.json.data.total) || [];
-  if (totals.length) {
-    out.overview.fans = totals[totals.length - 1];
-    out.fansHistory = totals.map((v, i) => {
-      const d = new Date((dayStart(365) + i * 86400) * 1000 + 8 * 3600e3);
-      return { date: d.toISOString().slice(0, 10), value: __num(v) };
+  if (!${worksOnly}) {
+    const fans = await __post("/cgi-bin/mmfinderassistant-bin/statistic/fans_trend", {
+      startTs: String(dayStart(365)), endTs: String(dayStart(0)),
+      interval: 3, timestamp: String(Date.now()),
+      _log_finder_uin: "", _log_finder_id: "", rawKeyBuff: "",
+      pluginSessionId: null, scene: 7, reqScene: 7,
     });
+    if (fans.json.errCode !== 0) throw new Error("fans_trend: " + (fans.json.errMsg || fans.json.errCode));
+    const totals = (fans.json.data && fans.json.data.total) || [];
+    if (totals.length) {
+      out.overview.fans = totals[totals.length - 1];
+      out.fansHistory = totals.map((v, i) => {
+        const d = new Date((dayStart(365) + i * 86400) * 1000 + 8 * 3600e3);
+        return { date: d.toISOString().slice(0, 10), value: __num(v) };
+      });
+    }
   }
   // 2) 视频列表（游标分页 rawKeyBuff ← lastBuff）
   let rawKeyBuff = "", guard = 0, paginationComplete = false;
@@ -148,10 +153,13 @@ const ADAPTERS = {
     const data = j.data || {};
     for (const v of data.list || []) {
       const d = v.desc || {};
+      const shortTitle = typeof d.shortTitle === "string" ? d.shortTitle :
+        (d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle);
       const w = {
         workId: String(v.objectId || v.exportId || ""),
         url: "",
-        title: (d.shortTitle && d.shortTitle[0] && d.shortTitle[0].shortTitle) || d.description || "(无标题)",
+        title: shortTitle || d.description || "(无标题)",
+        description: d.description || "",
         publishTime: __num(v.createTime) * 1000,
         // 注意视频号字段与直觉相反：likeCount=收藏，favCount=推荐(点赞)
         play: __num(v.readCount),

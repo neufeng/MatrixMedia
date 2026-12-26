@@ -125,7 +125,7 @@ function registerDataStatsIpc() {
    * 输入若干条发布记录，按「分组 × 平台」聚合后各跑一次采集，
    * 在作品列表里按标题匹配——命中即说明发布成功，返回作品链接。
    *
-   * @param {Array<{key, group, platform, partition, title}>} args.tasks
+   * @param {Array<{key, group, platform, partition, title, shortTitle?, caption?, description?}>} args.tasks
    * @returns {{ matches: Record<string, {found: boolean, url?: string, workId?: string}>, errors: Array }}
    */
   ipcMain.handle("stats:match-works", async (_event, args) => {
@@ -149,13 +149,21 @@ function registerDataStatsIpc() {
     }
 
     const normalizeTitle = (s) =>
-      String(s || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+      String(s || "")
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .replace(/ +#/g, "#");
 
+    let first = true;
     for (const { partition, platform, group, tasks: groupTasks } of groupsMap.values()) {
+      if (!first) await sleep(2000);
+      first = false;
       try {
-        const data = await collectAccount({ partition, platform });
-        // 顺带落库（与「同步数据」同效果）
-        store.mergeDaily(group, platform, data.overview, data.fansHistory);
+        // 核对作品不依赖粉丝趋势或看板权限，缺失的日统计不能覆盖已有快照。
+        const worksOnly = platform === "抖音" || platform === "视频号";
+        const data = await collectAccount({ partition, platform, worksOnly });
+        if (!worksOnly) store.mergeDaily(group, platform, data.overview, data.fansHistory);
         store.mergeWorks(group, platform, data.works);
         store.writeMeta(group, platform, {
           lastCollectAt: Date.now(),
@@ -164,11 +172,33 @@ function registerDataStatsIpc() {
         });
         const byTitle = new Map();
         for (const w of data.works || []) {
-          const key = normalizeTitle(w.title);
-          if (key && !byTitle.has(key)) byTitle.set(key, w);
+          for (const field of [w.title, w.itemTitle, w.description]) {
+            const key = normalizeTitle(field);
+            if (!key || key === "(无标题)") continue;
+            const existing = byTitle.get(key);
+            // 同文案指向多个作品时，不随意选第一条回写成功。
+            if (existing === undefined) byTitle.set(key, w);
+            else if (existing && existing.workId !== w.workId) byTitle.set(key, null);
+          }
         }
         for (const t of groupTasks) {
-          const hit = byTitle.get(normalizeTitle(t.title));
+          // 抖音 work_list 也会将标题、描述、话题拼为一行。优先核对完整文案。
+          const candidates = [t.shortTitle, t.caption, t.title, t.description];
+          if (platform === "抖音" && t.title && t.description) {
+            candidates.unshift(t.title + " " + t.caption, t.title + " " + t.description);
+          }
+          let hit = candidates
+            .map((value) => byTitle.get(normalizeTitle(value)))
+            .find(Boolean);
+          // 抖音仅展示前 30 字时，要求唯一命中且发布时间相差不超过 10 分钟。
+          if (!hit && platform === "抖音" && t.lastPublishAt) {
+            const title = Array.from(normalizeTitle(t.title));
+            if (title.length > 30) {
+              const shortened = byTitle.get(title.slice(0, 30).join("").trim());
+              if (shortened && Math.abs(shortened.publishTime - t.lastPublishAt) <= 600000)
+                hit = shortened;
+            }
+          }
           matches[t.key] = hit
             ? { found: true, url: hit.url || "", workId: hit.workId }
             : { found: false };
@@ -180,7 +210,6 @@ function registerDataStatsIpc() {
           matches[t.key] = { found: false, error: message };
         }
       }
-      await sleep(2000); // 平台间间隔
     }
     return { matches, errors };
   });
