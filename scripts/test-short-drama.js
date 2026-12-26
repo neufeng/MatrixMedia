@@ -273,3 +273,74 @@ test("口型时间轴校正开头静音，拒绝无声源", () => {
   );
   assert.throws(() => align(Buffer.alloc(32000), audio), /对白/);
 });
+
+test("删除本集清理历次成片和临时目录，保留外部文件与下一集", async (t) => {
+  const { dir, call } = fixture(t);
+  const p = await call("save");
+  const folder = path.join(dir, p.id);
+  const external = path.join(dir, "original.wav");
+  fs.writeFileSync(external, "original");
+  const music = require("crypto").randomUUID();
+  fs.copyFileSync(external, path.join(folder, music + ".music"));
+  const saved = await call("save", { ...p, music });
+  const next = await call("duplicate", saved);
+  for (const name of [
+    "old.mp4",
+    "shot.motion.mp4",
+    "voice.wav",
+    "old.cover.jpg",
+    "task.job.json",
+  ])
+    fs.writeFileSync(path.join(folder, name), "cache");
+  fs.mkdirSync(path.join(folder, "render-tmp"));
+  fs.writeFileSync(path.join(folder, "render-tmp", "clip.mp4"), "temp");
+  if (process.platform !== "win32")
+    fs.symlinkSync(dir, path.join(folder, "render-tmp", "link"));
+  const remove = (key, updated) => call("delete", null, { key, updated });
+  for (const key of ["", undefined, "..", "../" + p.id])
+    await assert.rejects(remove(key, saved.updated));
+  await assert.rejects(remove(p.id, p.updated), /项目已更新/);
+  await assert.rejects(remove(p.id), /项目已更新/);
+  assert.ok(fs.existsSync(path.join(folder, "old.mp4")));
+  await remove(p.id, saved.updated);
+  assert.ok(!fs.existsSync(folder));
+  assert.equal(fs.readFileSync(external, "utf8"), "original");
+  assert.equal(
+    fs.readFileSync(path.join(dir, next.id, music + ".music"), "utf8"),
+    "original"
+  );
+  assert.deepEqual(
+    (await call("init")).list.map((x) => x.id),
+    [next.id]
+  );
+  await assert.rejects(call("save", saved));
+  assert.ok(!fs.existsSync(folder));
+});
+
+test("短剧生成期间拒绝删除，且不跟随项目目录链接", async (t) => {
+  let finish;
+  const { call, dir } = fixture(t, {
+    chat: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  const p = await call("save");
+  const writing = call("write", p);
+  await assert.rejects(
+    call("delete", null, { key: p.id, updated: p.updated }),
+    /正忙/
+  );
+  finish(JSON.stringify(lines));
+  const saved = await writing;
+  if (process.platform !== "win32") {
+    const folder = path.join(dir, p.id);
+    fs.renameSync(folder, folder + "-real");
+    fs.symlinkSync(folder + "-real", folder);
+    await assert.rejects(
+      call("delete", null, { key: p.id, updated: saved.updated }),
+      /目录/
+    );
+    assert.ok(fs.existsSync(path.join(folder, "project.json")));
+  }
+});

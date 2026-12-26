@@ -103,7 +103,7 @@ function createShortDrama({
       })
       .sort((a, b) => b.updated - a.updated);
   return async function handle(
-    { op, project, key, shot, role },
+    { op, project, key, shot, role, updated },
     notify = () => {}
   ) {
     if (op === "init") {
@@ -174,6 +174,34 @@ function createShortDrama({
     if (busy) throw Error("短剧工作台正忙，请稍后再试");
     busy = true;
     try {
+      if (op === "delete") {
+        // asset 允许新项目的空编号，删除时必须明确指定已保存的一集。
+        if (!asset(key)) throw Error("请选择已保存的剧集");
+        const folder = path.join(dir, key);
+        if (
+          !fs.lstatSync(folder).isDirectory() ||
+          !fs.lstatSync(projectFile(key)).isFile()
+        )
+          throw Error("剧集目录或项目文件异常，无法删除");
+        const saved = read(key);
+        if (
+          saved.id !== key ||
+          !Number.isFinite(updated) ||
+          saved.updated !== updated
+        )
+          throw Error("项目已更新，请重新打开后删除");
+        // 最后移除清单，文件被占用时仍能从列表重试清理。
+        for (const name of await fs.promises.readdir(folder)) {
+          if (name !== "project.json")
+            await fs.promises.rm(path.join(folder, name), {
+              recursive: true,
+              maxRetries: 2,
+            });
+        }
+        // 一并删除清单和目录，重试系统索引文件重建或短暂占用的情况。
+        await fs.promises.rm(folder, { recursive: true, maxRetries: 3 });
+        return true;
+      }
       let p = normalize(project);
       let old = p.id ? read(p.id) : null;
       if (old && old.updated !== project.updated)

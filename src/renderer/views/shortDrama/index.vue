@@ -20,6 +20,16 @@
         >新建</el-button
       >
       <el-button size="small" @click="create(true)">复制为下一集</el-button>
+      <el-button
+        v-if="p.id"
+        size="small"
+        type="danger"
+        plain
+        icon="el-icon-delete"
+        :disabled="busy"
+        @click="deleteEpisode"
+        >删除本集</el-button
+      >
       <span class="space"></span>
       <small>{{ dirty ? "有未保存的修改" : p.id ? "已保存" : "新项目" }}</small>
       <el-button size="small" icon="el-icon-folder-checked" @click="run('save')"
@@ -685,13 +695,16 @@ export default {
         if (!shot || this.thumbs[shot]) continue;
         rpc("thumb", { key: p.id, shot })
           .then((bytes) => {
+            if (this.p.id !== p.id) return;
             this.$set(
               this.thumbs,
               shot,
               "data:image/jpeg;base64," + Buffer.from(bytes).toString("base64")
             );
           })
-          .catch(this.error);
+          .catch((e) => {
+            if (this.p.id === p.id) this.error(e);
+          });
       }
     },
     async ensure() {
@@ -707,6 +720,44 @@ export default {
         await this.run("duplicate");
       } else this.reset();
       this.tab = "cast";
+    },
+    async deleteEpisode() {
+      const { id: key, updated } = this.p;
+      if (this.busy || !key) return;
+      const episode = this.projects.find((item) => item.id === key);
+      try {
+        await this.$confirm(
+          `永久删除《${episode?.title || "未命名"}》？` +
+            (this.dirty ? "未保存的修改也会丢失。" : "") +
+            "本集目录内的所有文件都会删除，包括分镜、配音、临时文件、封面和历次成片。此操作无法撤销。",
+          "删除本集",
+          {
+            type: "warning",
+            confirmButtonText: "永久删除",
+            cancelButtonText: "取消",
+            confirmButtonClass: "el-button--danger",
+          }
+        );
+      } catch {
+        return;
+      }
+      if (this.busy || this.p.id !== key || this.p.updated !== updated) return;
+      this.stop();
+      this.busy = true;
+      this.stage = "正在删除本集和相关文件";
+      try {
+        await rpc("delete", { key, updated });
+        this.projects = this.projects.filter((item) => item.id !== key);
+        this.thumbs = {};
+        this.lengths = {};
+        this.reset();
+        this.tab = "cast";
+        this.$message.success("本集和相关文件已删除");
+      } catch (e) {
+        this.error(e);
+      } finally {
+        this.busy = false;
+      }
     },
     async load(key) {
       if (!(await this.ensure())) return;
